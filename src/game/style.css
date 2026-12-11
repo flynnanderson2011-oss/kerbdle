@@ -380,3 +380,24 @@ input[type=color] { width: 44px; height: 28px; border: 1px solid var(--line); ba
   .ed-cols { grid-template-columns: 1fr; }
   .vlist { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ── readability pass: shorter, bigger, higher contrast ── */
+:root { --muted: #a3adb8; }
+.note { font-size: 14px; color: #b9c1ca; }
+.eyebrow { font-size: 12px; letter-spacing: .12em; }
+.tile { flex-direction: row; align-items: center; gap: 12px; min-height: 62px; padding: 12px 14px; background: rgba(22,28,35,.94); }
+.tile svg { margin: 0; flex: none; width: 26px; height: 26px; }
+.t-title { font-size: 17px; }
+.daily-stats span, .statgrid span, .finish-meta span { font-size: 13px; color: var(--muted); }
+.daily-stats b, .statgrid b { font-size: 21px; }
+.mut { font-size: 13px; color: var(--paper); }
+.top5 li { font-size: 15px; padding: 7px 0; }
+.lb { font-size: 15px; }
+.lb th { font-size: 12px; }
+.sheet-head h2 { font-size: 26px; }
+.panel { font-size: 15px; }
+.badge b { font-size: 15px; }
+.badge small { font-size: 12px; color: var(--muted); }
+.paint { font-size: 14px; }
+.menu-foot { font-size: 13px; color: #b9c1ca; }
+.seg button { font-size: 14px; padding: 9px 14px; }

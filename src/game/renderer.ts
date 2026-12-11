@@ -292,7 +292,7 @@ export class Renderer {
 
   private look: Look | null = null;
   private trackRef: TrackGeometry | null = null;
-  camMode: 'chase' | 'orbit' | 'trackside' | 'overhead' = 'chase';
+  camMode: 'chase' | 'orbit' | 'trackside' | 'overhead' | 'drone' = 'chase';
   private sideAnchor: THREE.Vector3 | null = null;
 
   // ── ghosts ──
@@ -318,15 +318,44 @@ export class Renderer {
         c.fillStyle = '#f3f1ec'; c.font = 'bold 28px sans-serif'; c.textBaseline = 'middle'; c.fillText(it.name.slice(0, 16), 18, 33);
       });
       const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-      tag.scale.set(4, 1, 1);
-      tag.position.set(0, 2.4, 0);
+      tag.scale.set(3, 0.75, 1);
+      tag.position.set(0, 2.2, 0);
       tag.renderOrder = 10;
       group.add(tag);
       const wheels = group.children.filter((c) => c.type === 'Group' && c !== group.children[0]);
+      group.visible = false; // stays hidden until a race poses it (otherwise it sits on the player's car)
       this.scene.add(group);
       this.ghosts.push({ group, tag, wheels });
     }
   }
+  // ── crowd: hundreds of simple cars in one instanced draw (daily video) ──
+  private crowd: THREE.InstancedMesh | null = null;
+  private crowdM = new THREE.Matrix4();
+  private crowdQ = new THREE.Quaternion();
+  private crowdV = new THREE.Vector3();
+  private crowdS = new THREE.Vector3(1, 1, 1);
+  setCrowd(colors: number[]) {
+    if (this.crowd) { this.scene.remove(this.crowd); this.crowd.geometry.dispose(); this.crowd = null; }
+    if (!colors.length) return;
+    const body = new THREE.BoxGeometry(1.75, 0.58, 3.9).translate(0, 0.05, 0);
+    const cabin = new THREE.BoxGeometry(1.5, 0.5, 1.9).translate(0, 0.58, -0.35);
+    const g = mergeGeometries([body.toNonIndexed(), cabin.toNonIndexed()], false)!;
+    const m = new THREE.InstancedMesh(g, new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }), colors.length);
+    colors.forEach((c, i) => m.setColorAt(i, new THREE.Color(c)));
+    m.castShadow = false;
+    m.frustumCulled = false;
+    this.crowd = m;
+    this.scene.add(m);
+  }
+  poseCrowd(i: number, p: V3 | null, q: Q4 | null) {
+    if (!this.crowd) return;
+    if (!p || !q) this.crowdM.makeScale(0, 0, 0);
+    else this.crowdM.compose(this.crowdV.set(p.x, p.y, p.z), this.crowdQ.set(q.x, q.y, q.z, q.w), this.crowdS);
+    this.crowd.setMatrixAt(i, this.crowdM);
+    this.crowd.instanceMatrix.needsUpdate = true;
+  }
+
+  hideGhosts() { for (const g of this.ghosts) g.group.visible = false; }
   poseGhost(i: number, p: V3 | null, q: Q4 | null, showTag: boolean) {
     const g = this.ghosts[i];
     if (!g) return;
@@ -649,6 +678,15 @@ export class Renderer {
       const a = this.time * 0.35;
       this.camera.position.set(px + Math.sin(a) * 9, py + 3.2, pz + Math.cos(a) * 9);
       this.camera.fov = 55;
+    } else if (this.camMode === 'drone') {
+      // high chase: behind and above the car, so the pack around it is visible
+      const q = this.qa;
+      const f = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+      let dy = Math.atan2(f.x, f.z) - this.camYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      this.camYaw += dy * (1 - Math.exp(-3 * dt));
+      this.camPos.lerp(new THREE.Vector3(px - Math.sin(this.camYaw) * 17, py + 10, pz - Math.cos(this.camYaw) * 17), 1 - Math.exp(-5 * dt));
+      this.camera.position.copy(this.camPos);
+      this.camera.fov = 58;
     } else if (this.camMode === 'overhead') {
       this.camPos.lerp(new THREE.Vector3(px, py + 48, pz - 14), 1 - Math.exp(-6 * dt));
       this.camera.position.copy(this.camPos);

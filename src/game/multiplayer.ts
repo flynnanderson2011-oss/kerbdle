@@ -71,25 +71,25 @@ export class Multiplayer {
   showMenu() {
     if (this.state !== 'idle') { this.showLobby(); return; }
     this.ctx.openSheet('Multiplayer', `
-      <p class="note">Race up to 9 other people live on the same track. Podiums earn coins; times don't go on the daily board.</p>
-      <div class="btn-row"><button class="btn primary" data-m="quick">Quick play</button><button class="btn" data-m="create">Create private lobby</button></div>
-      <div class="form-row" style="margin-top:14px"><input id="mp-code" maxlength="6" placeholder="Lobby code" style="text-transform:uppercase"><button class="btn small" data-m="join">Join</button></div>`);
+      <p class="note">Race up to 10 people live.</p>
+      <div class="btn-row"><button class="btn primary" data-m="quick">Quick play</button><button class="btn" data-m="create">Private lobby</button></div>
+      <div class="form-row" style="margin-top:14px"><input id="mp-code" maxlength="6" placeholder="Code" style="text-transform:uppercase"><button class="btn small" data-m="join">Join</button></div>`);
   }
 
   showLobby() {
     const host = this.isHost();
     const me = this.key;
     this.ctx.openSheet(this.isPublic ? 'Quick play' : `Lobby ${this.code}`, `
-      ${this.isPublic ? '' : `<p class="note">Share this code: <b class="mono" style="font-size:20px">${this.code}</b></p>`}
+      ${this.isPublic ? '' : `<p class="note">Code: <b class="mono" style="font-size:22px;color:var(--paper)">${this.code}</b></p>`}
       <div class="mp-players">${this.players.map((p, i) => `<div class="mp-p ${p.key === me ? 'me' : ''}"><i style="background:#${COLORS[i % 10].toString(16).padStart(6, '0')}"></i>${esc(p.name)}${i === 0 ? ' <small>host</small>' : ''}</div>`).join('')}</div>
       <p class="note">${this.players.length} / 10 racers</p>
       ${host ? `<div class="form-row"><select id="mp-loc"><option value="random">Random place</option>${LOCATION_IDS.map((id) => `<option value="${id}" ${this.pick.location === id ? 'selected' : ''}>${esc(LOCATIONS[id].label)}</option>`).join('')}</select>
         <select id="mp-mut"><option value="none">No mutator</option>${MUTATORS.map((m) => `<option value="${m}" ${this.pick.mutator === m ? 'selected' : ''}>${esc(MUTATOR_LABELS[m])}</option>`).join('')}</select></div>
         <div class="btn-row"><button class="btn primary" data-m="start">Start race</button><button class="btn small" data-m="leave">Leave</button></div>`
-        : `<p class="note">Waiting for the host to start…</p><div class="btn-row"><button class="btn small" data-m="leave">Leave</button></div>`}
+        : `<p class="note">Waiting for the host…</p><div class="btn-row"><button class="btn small" data-m="leave">Leave</button></div>`}
       <div class="eyebrow" style="margin-top:14px">Chat</div>
       <div class="mp-chat" id="mp-chat">${this.chat.map((c) => `<div><b>${esc(c.from)}</b> ${esc(c.text)}</div>`).join('')}</div>
-      <div class="form-row"><input id="mp-msg" maxlength="140" placeholder="Say something"><button class="btn small" data-m="send">Send</button></div>`);
+      <div class="form-row"><input id="mp-msg" maxlength="140" placeholder="Message"><button class="btn small" data-m="send">Send</button></div>`);
     const c = this.ctx.sheetBody()?.querySelector('#mp-chat'); if (c) c.scrollTop = 1e9;
   }
 

@@ -117,27 +117,26 @@ export class Online {
     const ach = this.pub?.achievements ?? [];
     const have = new Set(w?.achievements ?? []);
     this.ctx.openSheet('Profile', `
-      ${!this.online ? `<p class="note">You're offline. Your times and stats are saved on this device and you can still race.</p>` : ''}
+      ${!this.online ? `<p class="note">Offline. You can still race.</p>` : ''}
       <div class="profile-head"><span class="avatar big">${esc((name || 'G')[0].toUpperCase())}</span><div>
         <b>${esc(name || 'Guest')}</b>
-        <small>${!this.online ? 'Offline' : this.email ? `Signed in as ${esc(this.email)}` : w ? 'Guest account on this device. Add your email to keep it.' : 'Pick a name to go on the leaderboards.'}</small>
+        <small>${!this.online ? 'Offline' : this.email ? esc(this.email) : w ? 'Guest account' : 'Pick a name to get on the leaderboard'}</small>
         ${w ? `<small>${w.coins} coins · ${esc(w.role)}${w.badges.length ? ' · ' + w.badges.map(esc).join(', ') : ''}</small>` : ''}
       </div></div>
       ${this.online ? `
-      <div class="form-row"><input id="o-name" maxlength="16" placeholder="Driver name (3–16 letters, numbers or _)" value="${esc(name)}"><button class="btn small" data-o="save-name">${name ? 'Change name' : 'Save name'}</button></div>
+      <div class="form-row"><input id="o-name" maxlength="16" placeholder="Driver name" value="${esc(name)}"><button class="btn small" data-o="save-name">${name ? 'Change name' : 'Save name'}</button></div>
       <div class="eyebrow" style="margin-top:18px">Account</div>
       ${this.email ? `<div class="btn-row"><button class="btn small" data-o="sign-out">Sign out</button></div>` : `
-        <p class="note">Signing in keeps your name, coins and paints across devices.</p>
-        <div class="form-row"><input id="o-email" type="email" placeholder="you@example.com"><button class="btn small" data-o="${w ? 'link-email' : 'magic'}">${w ? 'Save account' : 'Email me a sign-in link'}</button></div>
-        ${w ? `<button class="link" data-o="magic">Already have an account? Sign in with email instead</button>` : ''}
+        <div class="form-row"><input id="o-email" type="email" placeholder="you@example.com"><button class="btn small" data-o="${w ? 'link-email' : 'magic'}">${w ? 'Save account' : 'Send sign-in link'}</button></div>
+        ${w ? `<button class="link" data-o="magic">Sign in instead</button>` : ''}
         ${(this.pub?.features as unknown as { oauth?: string[] })?.oauth?.length ? `<div class="btn-row">${(this.pub!.features as unknown as { oauth: string[] }).oauth.map((p) => `<button class="btn small" data-o="oauth" data-provider="${esc(p)}">Continue with ${esc(p[0].toUpperCase() + p.slice(1))}</button>`).join('')}</div>` : ''}`}
       <div class="eyebrow" style="margin-top:18px">Achievements</div>
       <div class="badges">${ach.map((a) => `<div class="badge ${have.has(a.id) ? 'ok' : ''}"><b>${esc(a.name)}</b><small>${esc(a.description)}</small></div>`).join('')}</div>
-      <div id="o-stats" class="note">Loading your stats…</div>
+      <div id="o-stats" class="note">Loading…</div>
       <div class="eyebrow" style="margin-top:18px">Creators</div>
       ${this.creatorBlock()}
       ${w?.role === 'admin' ? `<div class="btn-row" style="margin-top:14px"><button class="btn primary" data-o="admin">Open admin panel</button></div>` :
-        `<details style="margin-top:14px"><summary class="note">Have an admin code?</summary><div class="form-row"><input id="o-code" placeholder="Code"><button class="btn small" data-o="claim">Claim</button></div></details>`}
+        `<details style="margin-top:14px"><summary class="note">Admin code</summary><div class="form-row"><input id="o-code" placeholder="Code"><button class="btn small" data-o="claim">Claim</button></div></details>`}
       ` : ''}`);
     if (!this.online || !w) { const st = this.ctx.sheetBody()?.querySelector('#o-stats'); if (st) st.textContent = ''; return; }
     try {
@@ -159,20 +158,20 @@ export class Online {
       </div>
       ${p.mp?.avg ? `<p class="note">Average multiplayer position: ${p.mp.avg}</p>` : ''}
       <h3>Daily placements</h3>
-      ${p.placements.length ? `<table class="lb"><tbody>${p.placements.map((x) => `<tr><td>${esc(x.day)}</td><td>#${x.rank}</td><td class="mono">${fmt(x.time_ms)}</td><td class="mono dim">+${x.points} pts</td></tr>`).join('')}</tbody></table>` : '<p class="note">Placements appear after each day closes at 4 pm AEST.</p>'}
+      ${p.placements.length ? `<table class="lb"><tbody>${p.placements.map((x) => `<tr><td>${esc(x.day)}</td><td>#${x.rank}</td><td class="mono">${fmt(x.time_ms)}</td><td class="mono dim">+${x.points} pts</td></tr>`).join('')}</tbody></table>` : '<p class="note">None yet.</p>'}
       <h3>Season points</h3>
-      ${p.seasons.length ? `<table class="lb"><tbody>${p.seasons.map((x) => `<tr><td>${esc(x.season)}</td><td class="mono">${x.points} pts</td></tr>`).join('')}</tbody></table>` : '<p class="note">No season points yet.</p>'}`;
+      ${p.seasons.length ? `<table class="lb"><tbody>${p.seasons.map((x) => `<tr><td>${esc(x.season)}</td><td class="mono">${x.points} pts</td></tr>`).join('')}</tbody></table>` : '<p class="note">None yet.</p>'}`;
   }
 
   private creatorBlock(): string {
     const w = this.wallet;
-    if (!w) return `<p class="note">Save a driver name first, then you can apply to make paints for the shop.</p>`;
-    if (w.role === 'creator' || w.role === 'admin') return `<p class="note">You're a creator. Design paints, then submit them for review. Approved paints go in the shop with your name on them.</p>
+    if (!w) return `<p class="note">Save a name first.</p>`;
+    if (w.role === 'creator' || w.role === 'admin') return `
       <div class="btn-row"><button class="btn" data-o="editor">Open paint editor</button><button class="btn small" data-o="my-creator">My creator page</button></div>`;
-    if (w.application === 'pending') return `<p class="note">Your creator application is waiting for review.</p>`;
-    return `${w.application === 'rejected' ? '<p class="note">Your last application wasn’t approved. You can apply again.</p>' : ''}
-      <details><summary class="link">Apply to be a creator</summary>
-        <div class="form-col"><input id="c-name" maxlength="60" placeholder="Name or studio"><textarea id="c-why" rows="3" maxlength="1000" placeholder="Why do you want to make paints?"></textarea><input id="c-links" maxlength="500" placeholder="Links to past work (optional)"><button class="btn small" data-o="apply">Send application</button></div>
+    if (w.application === 'pending') return `<p class="note">Application waiting for review.</p>`;
+    return `${w.application === 'rejected' ? '<p class="note">Not approved last time. Try again.</p>' : ''}
+      <details><summary class="link">Apply to make paints</summary>
+        <div class="form-col"><input id="c-name" maxlength="60" placeholder="Name or studio"><textarea id="c-why" rows="3" maxlength="1000" placeholder="Why?"></textarea><input id="c-links" maxlength="500" placeholder="Links (optional)"><button class="btn small" data-o="apply">Send application</button></div>
       </details>`;
   }
 
@@ -201,7 +200,7 @@ export class Online {
       ${mode === 'shop' ? `<div class="seg small">${(['featured', 'new', 'popular', 'creator'] as const).map((t) => `<button class="${this.shopTab === t ? 'on' : ''}" data-o="tab" data-tab="${t}">${{ featured: 'Featured', new: 'New', popular: 'Popular', creator: 'By creator' }[t]}</button>`).join('')}</div>` : ''}
       <div class="paints">${list.length ? list.map(card).join('') : `<p class="note">${mode === 'shop' && this.shopTab === 'creator' ? 'No creator paints yet.' : 'Nothing here yet.'}</p>`}</div>
       ${it ? `<div class="garage-sel"><b>${esc(it.name)}</b>${it.creator ? ` <button class="link" data-o="creator" data-user="${esc(it.creator_id ?? '')}">by ${esc(it.creator)}</button>` : ''}<div class="btn-row">${action}</div></div>` : ''}
-      ${!this.online ? `<p class="note">Offline: buying paints needs a connection.</p>` : !this.wallet ? `<p class="note">Save a driver name in Profile to earn coins and buy paints.</p>` : `<p class="note">Earn coins by finishing the daily, setting PBs, placing in the top 100 and multiplayer podiums. Paints are cosmetic only.</p>`}`;
+      ${!this.online ? `<p class="note">Offline.</p>` : !this.wallet ? `<p class="note">Save a name in Profile to earn coins.</p>` : `<p class="note">Earn coins by racing the daily.</p>`}`;
   }
 
   /** returns true if the click was handled */
@@ -298,14 +297,14 @@ export class Online {
   async fillSeason(season?: number) {
     const el = this.ctx.sheetBody()?.querySelector('#lb-body') as HTMLElement | null;
     if (!el) return;
-    if (!this.online) { el.innerHTML = '<p class="note">The season board needs a connection.</p>'; return; }
+    if (!this.online) { el.innerHTML = '<p class="note">Offline.</p>'; return; }
     el.innerHTML = 'Loading…';
     try {
       const rows = await api.seasonBoard(season);
       const s = this.pub?.season;
       el.className = '';
-      el.innerHTML = `${s ? `<p class="note">${esc(s.name)} · ${esc(s.starts)} to ${esc(s.ends)}. Points come from your final daily placement (1st = 100, 2nd = 90, 3rd = 82 … down to rank 100) plus 1 for any finished run.</p>` : ''}
-        ${rows.length ? `<table class="lb"><thead><tr><th>#</th><th>Driver</th><th>Points</th></tr></thead><tbody>${rows.map((r) => `<tr class="${r.me ? 'me' : ''}"><td>${r.rank}</td><td>${esc(r.username)}</td><td class="mono">${r.points}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No points yet this season. The first day closes at 4 pm AEST.</p>'}`;
+      el.innerHTML = `${s ? `<p class="note">${esc(s.name)} · ends ${esc(s.ends)}</p>` : ''}
+        ${rows.length ? `<table class="lb"><thead><tr><th>#</th><th>Driver</th><th>Points</th></tr></thead><tbody>${rows.map((r) => `<tr class="${r.me ? 'me' : ''}"><td>${r.rank}</td><td>${esc(r.username)}</td><td class="mono">${r.points}</td></tr>`).join('')}</tbody></table>` : '<p class="note">No points yet.</p>'}`;
     } catch (e) { el.textContent = (e as Error).message; }
   }
 
@@ -320,11 +319,11 @@ export class Online {
     const liveEmbed = v?.live && v.live_url ? embedUrl(v.live_url) : null;
     this.ctx.openSheet('Videos', `
       ${v?.live ? `<div class="banner live"><b>LIVE</b> The official stream is on.</div>${liveEmbed ? `<div class="vid"><iframe src="${esc(liveEmbed)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>` : v.live_url ? `<a class="btn" href="${esc(v.live_url)}" target="_blank" rel="noopener">Watch the stream</a>` : ''}` : ''}
-      <div class="eyebrow" style="margin-top:12px">Daily top 100, all at once</div>
-      ${jobs.length ? `<div class="vlist">${jobs.map((j) => `<a class="arch" href="${esc(j.url!)}" target="_blank" rel="noopener"><b>${esc(j.day)}</b><span>Top 100 race</span></a>`).join('')}</div>` : '<p class="note">After each day closes, the top 100 runs are rendered racing at once and posted here.</p>'}
-      <div class="eyebrow" style="margin-top:18px">Official channel</div>
+      <div class="eyebrow" style="margin-top:12px">Daily race videos</div>
+      ${jobs.length ? `<div class="vlist">${jobs.map((j) => `<a class="arch" href="${esc(j.url!)}" target="_blank" rel="noopener"><b>${esc(j.day)}</b><span>Top 100 race</span></a>`).join('')}</div>` : '<p class="note">The first daily video arrives after 4 pm.</p>'}
+      <div class="eyebrow" style="margin-top:18px">Channel</div>
       ${uploads ? `<div class="vid"><iframe src="https://www.youtube.com/embed/videoseries?list=${esc(uploads)}" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe></div>` : ''}
-      <a class="btn small" href="https://www.youtube.com/@Kerbdle" target="_blank" rel="noopener">Open youtube.com/@Kerbdle</a>`);
+      <a class="btn small" href="https://www.youtube.com/@Kerbdle" target="_blank" rel="noopener">YouTube</a>`);
   }
 
   /** after a run is posted: coins + achievement toasts */
@@ -334,7 +333,7 @@ export class Online {
       const meta = this.pub?.achievements.find((x) => x.id === a);
       this.ctx.toast(`Achievement: ${meta?.name ?? a}`, 'good');
     }
-    if (res.status === 'flagged') this.ctx.toast('This run needs a quick review before it shows on the board.', 'info');
+    if (res.status === 'flagged') this.ctx.toast('Run sent for review', 'info');
     void this.refreshWallet();
   }
 }

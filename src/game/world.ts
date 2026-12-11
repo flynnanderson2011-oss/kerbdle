@@ -17,6 +17,13 @@ export class Builder {
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
   private c = new THREE.Color();
+  private hsl = { h: 0, s: 0, l: 0 };
+  /**
+   * Art direction for scenery: every colour is pulled into one soft, warm
+   * palette (no clashing full-saturation colours), and each object darkens a
+   * little towards its base. Together that makes all props read as one style.
+   */
+  constructor(private styled = false) {}
   add(g: THREE.BufferGeometry, color: number, x = 0, y = 0, z = 0, yaw = 0, sx = 1, sy = 1, sz = 1, pitch = 0, roll = 0) {
     const geo = g.index ? g.toNonIndexed() : g.clone();
     this.e.set(pitch, yaw, roll, 'YXZ');
@@ -24,9 +31,21 @@ export class Builder {
     this.m.compose(new THREE.Vector3(x, y, z), this.q, new THREE.Vector3(sx, sy, sz));
     geo.applyMatrix4(this.m);
     this.c.setHex(color);
+    if (this.styled) {
+      this.c.getHSL(this.hsl);
+      const h = this.hsl.h + (((0.09 - this.hsl.h + 1.5) % 1) - 0.5) * 0.05; // nudge every hue slightly warm
+      this.c.setHSL((h + 1) % 1, Math.min(this.hsl.s, 0.62) * 0.86, 0.05 + this.hsl.l * 0.94);
+    }
     const n = geo.attributes.position.count;
     const col = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { col[i * 3] = this.c.r; col[i * 3 + 1] = this.c.g; col[i * 3 + 2] = this.c.b; }
+    const pos = geo.attributes.position;
+    let y0 = Infinity, y1 = -Infinity;
+    if (this.styled) for (let i = 0; i < n; i++) { const py = pos.getY(i); if (py < y0) y0 = py; if (py > y1) y1 = py; }
+    const span = y1 - y0;
+    for (let i = 0; i < n; i++) {
+      const k = this.styled && span > 0.3 ? 0.86 + 0.14 * Math.min(1, (pos.getY(i) - y0) / Math.min(span, 8)) : 1;
+      col[i * 3] = this.c.r * k; col[i * 3 + 1] = this.c.g * k; col[i * 3 + 2] = this.c.b * k;
+    }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     for (const k of Object.keys(geo.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'color') geo.deleteAttribute(k);
     this.parts.push(geo);
@@ -129,15 +148,15 @@ export function makeLook(track: TrackGeometry): Look {
   const L: Look = {
     skyTop: new THREE.Color(p.skyTop), skyHorizon: new THREE.Color(p.skyHorizon), fog: new THREE.Color(p.fog), fogNear: 160, fogFar: 720,
     sun: new THREE.Color(0xfff1d6), sunIntensity: 2.6, sunDir: new THREE.Vector3(0.45, 0.75, 0.35).normalize(),
-    hemiSky: new THREE.Color(0xdcecff), hemiGround: new THREE.Color(0x5f7a3e), hemiIntensity: 1.15, exposure: 1.08,
+    hemiSky: new THREE.Color(0xdcecff), hemiGround: new THREE.Color(0x5f7a3e), hemiIntensity: 1.3, exposure: 1.08,
     night: false, rain: def.mutator === 'rain',
   };
   if (tod === 'morning') {
     L.skyTop.lerp(new THREE.Color(0x7fa9d8), 0.5); L.skyHorizon.lerp(new THREE.Color(0xf6dcc0), 0.6); L.fog.lerp(new THREE.Color(0xeedcc8), 0.6);
-    L.sun.setHex(0xffe0b0); L.sunIntensity = 2.3; L.sunDir.set(0.75, 0.35, 0.4).normalize(); L.hemiIntensity = 1.0;
+    L.sun.setHex(0xffe0b0); L.sunIntensity = 2.3; L.sunDir.set(0.75, 0.35, 0.4).normalize(); L.hemiIntensity = 1.2;
   } else if (tod === 'sunset') {
     L.skyTop.setHex(0x3c5f9e); L.skyHorizon.setHex(0xf6a46c); L.fog.setHex(0xe8a986);
-    L.sun.setHex(0xffa060); L.sunIntensity = 2.1; L.sunDir.set(-0.8, 0.22, 0.3).normalize(); L.hemiSky.setHex(0xffc9a8); L.hemiIntensity = 0.85;
+    L.sun.setHex(0xffb070); L.sunIntensity = 2.0; L.sunDir.set(-0.8, 0.28, 0.3).normalize(); L.hemiSky.setHex(0xffd6bd); L.hemiIntensity = 1.15;
   } else if (tod === 'night') {
     L.night = true;
     if (def.location !== 'neon') { L.skyTop.setHex(0x070b1a); L.skyHorizon.setHex(0x1a2340); L.fog.setHex(0x111830); }
@@ -233,13 +252,23 @@ function addProp(p: Prop, C: Ctx) {
   const roof = C.roofs[(v >> 3) % C.roofs.length];
   const leaf = C.leaves[v % C.leaves.length];
   const winC = C.night ? [0xffd98a, 0xffe7b0, 0xfff1c8][v % 3] : 0x2a3742;
-  const win = (f: number, rgt: number, wy: number, w: number, h: number) => { const [a, b] = at(f, rgt); (C.night ? G : S).add(BOX, winC, a, wy, b, yaw, w, h, 0.08); };
+  const FRAME = 0xf1ebdf;
+  const win = (f: number, rgt: number, wy: number, w: number, h: number) => {
+    const [a, b] = at(f, rgt);
+    S.add(BOX, FRAME, a, wy, b, yaw, w + 0.28, h + 0.28, 0.05); // every window gets the same light frame
+    (C.night ? G : S).add(BOX, winC, a, wy, b, yaw, w, h, 0.08);
+    if (w > 1.2 && h > 0.9) S.add(BOX, FRAME, a, wy, b, yaw, 0.08, h, 0.1); // mullion
+  };
   const plinth = (hx: number, hz: number) => S.add(BOX, 0x8d8378, x, y - 1.2, z, yaw, hx * 2 + 0.3, 3, hz * 2 + 0.3);
+  const lighten = (c: number, k = 0.4) => { const r = (c >> 16) & 255, g = (c >> 8) & 255, bl = c & 255; return (Math.round(r + (255 - r) * k) << 16) | (Math.round(g + (255 - g) * k) << 8) | Math.round(bl + (255 - bl) * k); };
+  const trim = (top: number, col = lighten(wall)) => S.add(BOX, col, x, top, z, yaw, p.hx * 2 + 0.3, 0.32, p.hz * 2 + 0.3);
+  const awningCols = [C.accent, 0xf1ebdf, 0x5c6b73];
   const H = p.hy * 2;
   switch (p.kind) {
     case 'house': {
       plinth(p.hx, p.hz);
       S.add(BOX, wall, x, y + H / 2 + 0.3, z, yaw, p.hx * 2, H, p.hz * 2);
+      trim(y + H + 0.15);
       const rh = 1.6 + (v % 5) * 0.3;
       S.add(PRISM, roof, x, y + H + 0.3, z, yaw + Math.PI / 2, p.hz * 2 + 0.9, rh, p.hx * 2 + 0.9);
       if (v % 4 === 1) { const [a, b] = at(0, p.hx * 0.5); S.add(BOX, 0x8c4a3a, a, y + H + rh * 0.8, b, yaw, 0.6, 1.6, 0.6); }
@@ -254,16 +283,16 @@ function addProp(p: Prop, C: Ctx) {
     case 'shop': case 'pub': case 'roadhouse': case 'surfclub': {
       plinth(p.hx, p.hz);
       S.add(BOX, wall, x, y + H / 2 + 0.3, z, yaw, p.hx * 2, H, p.hz * 2);
-      S.add(BOX, 0x3f4449, x, y + H + 0.4, z, yaw, p.hx * 2 + 0.3, 0.3, p.hz * 2 + 0.3);
+      trim(y + H + 0.4, lighten(wall, 0.55));
       win(p.hz + 0.04, 0, y + 1.5, p.hx * 1.5, 1.8);
-      { const [a, b] = at(p.hz + 1.2, 0); S.add(BOX, [0xd7263d, 0x2f6fb5, 0x1f9e89, 0xe0a13a][v % 4], a, y + 3.1, b, yaw, p.hx * 1.8, 0.15, 2.4, -0.25); }
+      { const [a, b] = at(p.hz + 1.2, 0); S.add(BOX, awningCols[v % 3], a, y + 3.1, b, yaw, p.hx * 1.8, 0.15, 2.4, -0.25); }
       if (p.kind === 'pub' || p.kind === 'roadhouse') { const [a, b] = at(p.hz + 2.2, 0); S.add(BOX, 0xefece6, a, y + 3.4, b, yaw, p.hx * 2, 0.15, 4.4); for (const o of [-0.9, 0, 0.9]) { const [c2, d2] = at(p.hz + 4.2, o * p.hx); S.add(BOX, 0xefece6, c2, y + 1.7, d2, yaw, 0.15, 3.4, 0.15); } }
       break;
     }
     case 'terrace': {
       plinth(p.hx, p.hz);
       S.add(BOX, wall, x, y + H / 2 + 0.3, z, yaw, p.hx * 2, H, p.hz * 2);
-      S.add(BOX, 0x3f4449, x, y + H + 0.45, z, yaw, p.hx * 2 + 0.2, 0.3, p.hz * 2 + 0.2);
+      trim(y + H + 0.45, lighten(wall, 0.55));
       for (let f = 0; f < Math.floor(H / 3); f++) win(p.hz + 0.04, 0, y + 1.8 + f * 3, p.hx * 1.2, 1.4);
       if (v % 2) { const [a, b] = at(p.hz + 0.6, 0); S.add(BOX, 0x22272e, a, y + H * 0.6, b, yaw, p.hx * 1.6, 0.1, 1); } // fire escape
       break;
@@ -280,7 +309,8 @@ function addProp(p: Prop, C: Ctx) {
           (C.night ? G : S).add(BOX, C.night ? ((f + v) % 3 ? winC : 0x2a3742) : glassy ? 0xb9cfdd : 0x2a3742, a, wy, b, yaw, p.hx * 1.8, glassy ? 1.6 : 1.1, 0.06);
         }
       } else { win(p.hz + 0.05, 0, y + H * 0.5, p.hx * 1.8, H * 0.6); }
-      S.add(BOX, 0x5d636b, x, y + H + 0.6, z, yaw, p.hx * 1.2, 1.2, p.hz * 1.2);
+      trim(y + H + 0.3, glassy ? 0xd9dde0 : lighten(wall, 0.5));
+      S.add(BOX, 0x5d636b, x, y + H + 0.9, z, yaw, p.hx * 1.2, 1.2, p.hz * 1.2);
       if (p.kind === 'neonblock') {
         const neon = [0xff2bd6, 0x00e5ff, 0xffe600, 0x7cff4f][v % 4];
         const [a, b] = at(p.hz + 0.3, 0);
@@ -296,7 +326,8 @@ function addProp(p: Prop, C: Ctx) {
       S.add(BOX, col, x, y + H / 2 + 0.3, z, yaw, p.hx * 2, H, p.hz * 2);
       if (p.kind === 'hangar') S.add(CYL16, 0x9aa3ab, x, y + H + 0.3, z, yaw, p.hx, p.hz * 2, p.hz * 0.35, 0, Math.PI / 2);
       else S.add(PRISM, p.kind === 'barn' ? 0x7a7f86 : 0x8c969e, x, y + H + 0.3, z, yaw + Math.PI / 2, p.hz * 2 + 0.5, p.kind === 'barn' ? 3 : 1.2, p.hx * 2 + 0.5);
-      for (const o of [-0.5, 0.5]) { const [a, b] = at(p.hz + 0.05, o * p.hx); S.add(BOX, 0xd9d5cc, a, y + Math.min(H, 4) / 2 + 0.3, b, yaw, Math.min(4.5, p.hx * 0.7), Math.min(H, 4) * 0.85, 0.08); }
+      trim(y + H + 0.2, p.kind === 'barn' ? 0xf1ebdf : lighten(col, 0.45));
+      for (const o of [-0.5, 0.5]) { const [a, b] = at(p.hz + 0.05, o * p.hx); const dw = Math.min(4.5, p.hx * 0.7), dh = Math.min(H, 4) * 0.85; S.add(BOX, 0xf1ebdf, a, y + Math.min(H, 4) / 2 + 0.3, b, yaw, dw + 0.3, dh + 0.3, 0.05); S.add(BOX, p.kind === 'barn' ? 0x8c3f2c : 0xbfb9ad, a, y + Math.min(H, 4) / 2 + 0.3, b, yaw, dw, dh, 0.08); }
       break;
     }
     case 'container': {
@@ -602,7 +633,7 @@ export function buildWorld(scene: THREE.Scene, track: TrackGeometry, quality: 'l
   }
 
   // raised sides + jump end caps
-  const struct = new Builder();
+  const struct = new Builder(true);
   for (let i = 0; i < S.length - 1; i++) {
     const a = S[i], b = S[i + 1];
     if (a.gap || (a.lift < 0.05 && b.lift < 0.05)) continue;
@@ -622,7 +653,7 @@ export function buildWorld(scene: THREE.Scene, track: TrackGeometry, quality: 'l
   if (sm) { sm.castShadow = true; sm.receiveShadow = true; scene.add(sm); }
 
   // ── scenery ──
-  const solid = new Builder(), glow = new Builder();
+  const solid = new Builder(true), glow = new Builder();
   const ctx: Ctx = { solid, glow, night: look.night, walls: pal.walls, roofs: pal.roofs, leaves: pal.leaves, accent: accent.getHex(), hAt };
   // small cosmetic props are thinned on lower quality settings
   const keep = quality === 'high' ? 1 : quality === 'medium' ? 0.55 : 0.25;
@@ -701,9 +732,10 @@ export function buildWorld(scene: THREE.Scene, track: TrackGeometry, quality: 'l
     const isStart = i === 0, isFinish = i === track.gates.length - 1;
     const mat = new THREE.MeshLambertMaterial({ color: isStart || isFinish ? 0x22272e : accent, flatShading: true });
     const hw = g.halfWidth;
+    // posts run well below the road so they never show a floating bottom on slopes, banks or embankments
     for (const sd of [-1, 1]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.55, 8, 0.55), mat);
-      post.position.set(sd * -hw, 2.6, 0);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.55, 20, 0.55), mat);
+      post.position.set(sd * -hw, 6.6 - 10, 0);
       grp.add(post);
     }
     const label = isStart ? 'START' : isFinish ? 'FINISH' : `${i}`;
@@ -720,7 +752,11 @@ export function buildWorld(scene: THREE.Scene, track: TrackGeometry, quality: 'l
     const lineTex = isStart || isFinish ? canvasTex(256, 32, (c) => { for (let x = 0; x < 16; x++) for (let y = 0; y < 2; y++) { c.fillStyle = (x + y) % 2 ? '#111' : '#fff'; c.fillRect(x * 16, y * 16, 16, 16); } }) : null;
     const line = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2 - 4, isStart || isFinish ? 1.4 : 0.6).rotateX(-Math.PI / 2),
       lineTex ? new THREE.MeshLambertMaterial({ map: lineTex, polygonOffset: true, polygonOffsetFactor: -2 }) : new THREE.MeshBasicMaterial({ color: accent, polygonOffset: true, polygonOffsetFactor: -2 }));
-    line.position.y = 0.07;
+    // lay the line on the road: follow its banking and slope
+    const gi = Math.min(S.length - 2, Math.max(1, Math.round(g.s / 2)));
+    const slope = Math.atan2(S[gi + 1].y - S[gi - 1].y, S[gi + 1].s - S[gi - 1].s);
+    line.rotation.set(-slope, 0, S[gi].bank ?? 0); // positive bank raises the left edge (local +x)
+    line.position.y = 0.09;
     grp.add(line);
     grp.position.set(g.x, g.y, g.z);
     grp.rotation.y = Math.atan2(g.fx, g.fz);
@@ -735,7 +771,7 @@ export function buildWorld(scene: THREE.Scene, track: TrackGeometry, quality: 'l
     const pad = new THREE.Mesh(new THREE.PlaneGeometry(b.width, b.length).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: chevron, polygonOffset: true, polygonOffsetFactor: -2 }));
     const smp = S[Math.min(S.length - 1, Math.round((b.s + b.length / 2) / 2))];
     pad.position.set(b.x + b.fx * b.length / 2, smp.y + 0.06, b.z + b.fz * b.length / 2);
-    pad.rotation.y = Math.atan2(b.fx, b.fz);
+    pad.rotation.y = Math.atan2(b.fx, b.fz) + Math.PI; // chevrons point the way you drive
     scene.add(pad);
   }
 

@@ -13,7 +13,7 @@ import { LOCATION_IDS, LOCATIONS, MUTATOR_LABELS, type LocationId } from '../sim
 import { fmtDelta, fmtTime, Hud } from './hud';
 import { Input, isTypingTarget, mountTouch } from './input';
 import { getLeaderboard, type LbRow } from './leaderboard';
-import { PAINTS, Renderer } from './renderer';
+import { PAINTS, paintCatalog, Renderer } from './renderer';
 import { ACTION_LABELS, type Action, DEFAULT_SETTINGS, keyLabel, loadPB, loadSettings, padLabel, savePB, saveSettings, type Settings } from './settings';
 import { dayKey, loadStats, recordAttempt, recordFinish, recordPlaytime, streak, theoreticalBest, trackStats } from './stats';
 import { loadTuning, TuningPanel } from './tuning';
@@ -30,6 +30,8 @@ import { PaintEditor } from './painteditor';
 import { AdminPanel } from './admin';
 import { Multiplayer } from './multiplayer';
 import { startBroadcast } from './broadcast';
+import { startTrailer } from './trailer';
+import { type BotRun, makeBots } from '../sim/bots';
 
 const app = document.getElementById('app')!;
 let settings: Settings = loadSettings();
@@ -99,7 +101,7 @@ const ICON = {
 
 // ── main menu ───────────────────────────────────────────────────────────
 const tile = (a: string, icon: string, title: string, sub: string, soon = '') =>
-  `<button class="tile" data-a="${a}">${icon}<span class="t-title">${title}</span><span class="t-sub">${sub}</span>${soon ? `<span class="soon">${soon}</span>` : ''}</button>`;
+  `<button class="tile" data-a="${a}">${icon}<span class="t-title">${title}</span>${sub ? `<span class="t-sub">${sub}</span>` : ''}${soon ? `<span class="soon">${soon}</span>` : ''}</button>`;
 
 const menu = el(`<div class="screen menu">
   <header class="topbar">
@@ -124,27 +126,27 @@ const menu = el(`<div class="screen menu">
         <canvas class="thumb" id="thumb" width="220" height="220"></canvas>
       </div>
       <div class="daily-stats">
-        <div><b id="d-best">—</b><span>Your best</span></div>
-        <div><b id="d-rank">—</b><span>Your rank</span></div>
-        <div><b id="d-next">--:--:--</b><span>Next track</span></div>
+        <div><b id="d-best">—</b><span>Best</span></div>
+        <div><b id="d-rank">—</b><span>Rank</span></div>
+        <div><b id="d-next">--:--:--</b><span>New track in</span></div>
       </div>
       <button class="btn primary race" data-a="drive">RACE <kbd>Enter</kbd></button>
     </section>
     <nav class="tiles">
-      ${tile('single', ICON.single, 'Single player', 'Today + archive')}
-      ${tile('multiplayer', ICON.multi, 'Multiplayer', 'Up to 10 racers')}
-      ${tile('garage', ICON.garage, 'Garage', 'Paint your car')}
-      ${tile('leaderboard', ICON.board, 'Leaderboard', 'Today’s top 100')}
-      ${tile('stats', ICON.stats, 'Stats', 'Attempts, splits, PBs')}
-      ${tile('shop', ICON.shop, 'Shop', 'Paints for coins')}
-      ${tile('videos', ICON.video, 'Videos', 'Daily top-100 race')}
-      ${tile('profile', ICON.profile, 'Profile', 'Badges and name')}
+      ${tile('single', ICON.single, 'Solo', '')}
+      ${tile('multiplayer', ICON.multi, 'Multiplayer', '')}
+      ${tile('garage', ICON.garage, 'Garage', '')}
+      ${tile('leaderboard', ICON.board, 'Leaderboard', '')}
+      ${tile('stats', ICON.stats, 'Stats', '')}
+      ${tile('shop', ICON.shop, 'Shop', '')}
+      ${tile('videos', ICON.video, 'Videos', '')}
+      ${tile('profile', ICON.profile, 'Profile', '')}
     </nav>
   </div>
   <aside class="top5">
-    <div class="eyebrow">Today’s top 5</div>
+    <div class="eyebrow">Top 5 today</div>
     <ol id="top5"><li class="empty">Loading…</li></ol>
-    <button class="link" data-a="leaderboard">Full leaderboard</button>
+    <button class="link" data-a="leaderboard">See all</button>
   </aside>
   <div class="menu-foot" id="menu-help"></div>
 </div>`);
@@ -239,15 +241,54 @@ function updateCountdown() {
 setInterval(() => { if (state === 'menu') updateCountdown(); }, 1000);
 
 let board: LbRow[] = [];
+
+// ── house bots: 5 seeded drivers who race each daily track ─────────────
+let bots: (BotRun & { raw: string })[] = [];
+let botsFor = '';
+let botsBusy: Promise<void> | null = null;
+function ensureBots(): Promise<void> {
+  const def = dailyDef;
+  if (!def || def === TEST_TRACK || botsFor === def.id) return Promise.resolve();
+  if (botsBusy) return botsBusy;
+  botsBusy = (async () => {
+    const key = 'kerbdle.bots.' + def.id + '.' + verifyVersion();
+    let list: (BotRun & { raw: string })[] | null = null;
+    try {
+      const c = JSON.parse(localStorage.getItem(key) ?? 'null') as { name: string; time: number; splits: number[]; paint: string; raw: string }[] | null;
+      if (c?.length) list = c.map((b) => { const r = parseReplay(b.raw); return { ...b, frames: r.frames, physics: r.physics }; });
+    } catch { /* rebuild */ }
+    if (!list) {
+      const made = await makeBots(def, 5, DEFAULT_HANDLING, true);
+      list = made.map((b) => ({ ...b, raw: serializeReplay({ v: 1, trackId: def.id, physics: b.physics, time: b.time, frames: b.frames }) }));
+      for (const b of list) if (b.traj) trajCache.set(`bot:${b.name}|${def.id}|${b.frames.length}`, b.traj as Trajectory);
+      try { localStorage.setItem(key, JSON.stringify(list.map(({ name, time, splits, paint, raw }) => ({ name, time, splits, paint, raw })))); } catch { /* full */ }
+    }
+    bots = list;
+    botsFor = def.id;
+  })().finally(() => { botsBusy = null; });
+  return botsBusy;
+}
+/** Real rows + bots, ranked together (bots only on the daily board). */
+function withBots(rows: LbRow[], trackId: string): LbRow[] {
+  if (botsFor !== trackId || !bots.length) return rows.map((r, i) => ({ ...r, at: r.at || i + 1 }));
+  const real = rows.map((r, i) => ({ ...r, at: (r.at || i + 1) + bots.filter((b) => b.time < r.time).length }));
+  const fake: LbRow[] = bots.map((b, i) => ({ id: 'bot' + i, name: b.name, time: b.time, splits: b.splits, me: false, hasReplay: true, replay: b.raw, status: 'verified',
+    at: 1 + rows.filter((r) => r.time < b.time).length + bots.filter((o) => o.time < b.time).length }));
+  return [...real, ...fake].sort((a, b) => a.at - b.at || a.time - b.time);
+}
+
 async function refreshBoard() {
   const lb = await getLeaderboard();
-  try { board = await lb.top((dailyDef ?? TRACK).id, 100); } catch { board = []; }
+  const id = (dailyDef ?? TRACK).id;
+  let rows: LbRow[] = [];
+  try { rows = await lb.top(id, 100); } catch { rows = []; }
+  board = withBots(rows, id);
   const top5 = menu.querySelector('#top5') as HTMLElement;
   top5.innerHTML = board.length
-    ? board.slice(0, 5).map((r, i) => `<li class="${r.me ? 'me' : ''}"><span class="rk">${i + 1}</span><span class="nm">${esc(r.name)}</span><span class="tm">${fmtTime(r.time)}</span></li>`).join('')
+    ? board.slice(0, 5).map((r) => `<li class="${r.me ? 'me' : ''}"><span class="rk">${r.at}</span><span class="nm">${esc(r.name)}</span><span class="tm">${fmtTime(r.time)}</span></li>`).join('')
     : `<li class="empty">No times yet. Be first.</li>`;
-  const mine = board.findIndex((r) => r.me);
-  (menu.querySelector('#d-rank') as HTMLElement).textContent = mine >= 0 ? `#${mine + 1}` : '—';
+  const mine = board.find((r) => r.me);
+  (menu.querySelector('#d-rank') as HTMLElement).textContent = mine ? `#${mine.at}` : '—';
   online.renderMenuBits();
 }
 
@@ -264,7 +305,7 @@ function updateMenuText() {
   (menu.querySelector('#d-meta') as HTMLElement).textContent = trackMeta(daily);
   const mut = daily.mutator ?? 'none';
   const mutEl = menu.querySelector('#d-mut') as HTMLElement;
-  mutEl.textContent = mut === 'none' ? 'No mutator today' : `Mutator: ${MUTATOR_LABELS[mut]}`;
+  mutEl.textContent = mut === 'none' ? 'Normal conditions' : MUTATOR_LABELS[mut];
   mutEl.classList.toggle('on', mut !== 'none');
   const pb = loadPB(daily.id);
   (menu.querySelector('#d-best') as HTMLElement).textContent = pb ? fmtTime(pb.time) : '—';
@@ -272,8 +313,8 @@ function updateMenuText() {
   (menu.querySelector('#d-date') as HTMLElement).textContent = d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
   const touch = document.body.classList.contains('touch-on');
   (menu.querySelector('#menu-help') as HTMLElement).textContent = touch
-    ? 'Drag the left side to steer · GAS / BRAKE / DRIFT on the right'
-    : 'WASD / arrows · Space drift · F restart · R checkpoint (practice) · Esc pause';
+    ? 'Drag left side to steer'
+    : 'WASD drive · Space drift · F restart · Esc pause';
   updateCountdown();
   refreshBoard();
 }
@@ -301,23 +342,23 @@ function drawThumb() {
 // ── screens ─────────────────────────────────────────────────────────────
 async function showLeaderboard(tab: 'today' | 'season' = 'today') {
   const D = dailyDef ?? TRACK;
-  openSheet('Leaderboard', `<div class="seg"><button class="${tab === 'today' ? 'on' : ''}" data-a="lb-today">Today · ${esc(D.placeName)}</button><button class="${tab === 'season' ? 'on' : ''}" data-a="lb-season">Season</button><span class="lb-src" id="lb-src"></span></div><div id="lb-body" class="note">Loading…</div>`);
+  openSheet('Leaderboard', `<div class="seg"><button class="${tab === 'today' ? 'on' : ''}" data-a="lb-today">Today</button><button class="${tab === 'season' ? 'on' : ''}" data-a="lb-season">Season</button><span class="lb-src" id="lb-src"></span></div><div id="lb-body" class="note">Loading…</div>`);
   if (tab === 'season') { await online.fillSeason(); return; }
   const lb = await getLeaderboard();
   let rows: LbRow[] = [];
   let err = '';
-  try { rows = await lb.top(D.id, 100); board = rows; } catch (e) { err = (e as Error).message; }
+  try { rows = withBots(await lb.top(D.id, 100), D.id); board = rows; } catch (e) { err = (e as Error).message; rows = withBots([], D.id); board = rows; }
   const src = sheet.querySelector('#lb-src') as HTMLElement | null;
-  if (src) src.textContent = lb.kind === 'online' ? (dailyOnline ? 'Resets at 4:00 pm AEST' : 'Offline') : lb.kind === 'shared' ? 'Shared preview board' : 'This device only';
+  if (src) src.textContent = lb.kind === 'online' ? (dailyOnline ? esc(D.placeName) : 'Offline') : lb.kind === 'shared' ? 'Preview' : 'This device';
   const body = sheet.querySelector('#lb-body') as HTMLElement | null;
   if (!body) return;
   if (err && !rows.length) { body.innerHTML = `Couldn't load the board (${esc(err)}). You can still race; your time is saved on this device.`; return; }
-  if (!rows.length) { body.innerHTML = 'No times yet. Finish a clean run (no R) to post one.'; return; }
+  if (!rows.length) { body.innerHTML = 'No times yet. Be first.'; return; }
   const best = rows[0].time;
   body.className = '';
   body.innerHTML = `<table class="lb"><thead><tr><th>#</th><th>Driver</th><th>Time</th><th>Gap</th><th></th></tr></thead><tbody>${rows.map((r, i) =>
-    `<tr class="${r.me ? 'me' : ''}"><td>${r.at && lb.kind === 'online' ? r.at : i + 1}</td><td>${esc(r.name)}${r.status === 'pending' ? ' <small class="dim" title="Waiting for the re-simulation check">•</small>' : ''}</td><td class="mono">${fmtTime(r.time)}</td><td class="mono dim">${i ? '+' + (r.time - best).toFixed(3) : '—'}</td><td class="lb-act">${r.hasReplay ? `<button class="mini ${ghostPicks.has('lb:' + r.id) ? 'on' : ''}" data-ghost="${esc(r.id)}">Ghost</button><button class="mini" data-watch="${esc(r.id)}">Watch</button>` : ''}</td></tr>`).join('')}</tbody></table>
-    <p class="note">Pick up to 3 ghosts to race against. Your own PB ghost is always on (turn ghosts off in Settings). A dot means the run is still waiting for its re-simulation check.</p>`;
+    `<tr class="${r.me ? 'me' : ''}"><td>${r.at || i + 1}</td><td>${esc(r.name)}${r.status === 'pending' ? ' <small class="dim" title="Waiting for the re-simulation check">•</small>' : ''}</td><td class="mono">${fmtTime(r.time)}</td><td class="mono dim">${i ? '+' + (r.time - best).toFixed(3) : '—'}</td><td class="lb-act">${r.hasReplay ? `<button class="mini ${ghostPicks.has('lb:' + r.id) ? 'on' : ''}" data-ghost="${esc(r.id)}">Ghost</button><button class="mini" data-watch="${esc(r.id)}">Watch</button>` : ''}</td></tr>`).join('')}</tbody></table>
+    <p class="note">Tap Ghost to race someone (up to 3).</p>`;
 }
 
 function chart(points: [number, number][], w = 560, h = 140): string {
@@ -393,15 +434,14 @@ function showSingle() {
   for (let k = 1; k <= 10; k++) days.push(dayKey(new Date(now - k * 86400000)));
   const today = dailyDef;
   const pbT = today ? loadPB(today.id) : null;
-  openSheet('Single player', `
+  openSheet('Solo', `
     <div class="eyebrow">Today</div>
-    <button class="track-row" data-a="drive"><span><b>${esc(today?.placeName ?? '…')}</b><small>${today ? esc(trackMeta(today)) : ''} · counts for the leaderboard</small></span><span class="mono">${pbT ? fmtTime(pbT.time) : 'No time'}</span><span class="go">Race</span></button>
-    <div class="eyebrow" style="margin-top:22px">Archive: past daily tracks</div>
-    <p class="note" style="margin:4px 0 8px">Your best times are saved but don't count for the leaderboard.</p>
+    <button class="track-row" data-a="drive"><span><b>${esc(today?.placeName ?? '…')}</b><small>${today ? esc(trackMeta(today)) : ''}</small></span><span class="mono">${pbT ? fmtTime(pbT.time) : 'No time'}</span><span class="go">Race</span></button>
+    <div class="eyebrow" style="margin-top:22px">Past tracks</div>
     <div class="archive">${days.map((d) => { const sp = dailySpec(d); const k = LOCATIONS[sp.location]; const pb = loadPB('daily-' + d); return `<button class="arch" data-day="${d}"><b>${new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}</b><span>${k.label}</span><i class="mono">${pb ? fmtTime(pb.time) : ''}</i></button>`; }).join('')}</div>
-    <div class="eyebrow" style="margin-top:22px">Practice: all 20 locations</div>
+    <div class="eyebrow" style="margin-top:22px">Practice</div>
     <div class="locgrid">${LOCATION_IDS.map((id) => `<button class="loc" data-loc="${id}">${esc(LOCATIONS[id].label)}</button>`).join('')}</div>
-    <button class="track-row" data-a="testtrack" style="margin-top:14px"><span><b>${esc(TEST_TRACK.placeName)}</b><small>Hand-built test track</small></span><span class="mono">${loadPB(TEST_TRACK.id) ? fmtTime(loadPB(TEST_TRACK.id)!.time) : ''}</span><span class="go">Race</span></button>`);
+    <button class="track-row" data-a="testtrack" style="margin-top:14px"><span><b>${esc(TEST_TRACK.placeName)}</b><small>Test track</small></span><span class="mono">${loadPB(TEST_TRACK.id) ? fmtTime(loadPB(TEST_TRACK.id)!.time) : ''}</span><span class="go">Race</span></button>`);
 }
 
 async function playPractice(loc: LocationId) {
@@ -482,6 +522,7 @@ function toMenu() {
   state = 'menu';
   paused = false;
   autopilot = null;
+  renderer.hideGhosts();
   pauseEl.classList.add('hidden');
   finishEl.classList.add('hidden');
   hud.show(false);
@@ -521,7 +562,10 @@ function handleEvents() {
   for (const e of sim.events) {
     switch (e.type) {
       case 'countdown': if (e.n > 0) { hud.countdown(String(e.n)); audio.countdown(false); } break;
-      case 'go': hud.countdown('GO', true); audio.countdown(true); recordAttempt(TRACK.id); break;
+      case 'go':
+        hud.countdown('GO', true); audio.countdown(true); recordAttempt(TRACK.id);
+        if (trackKind === 'daily' && dailyOnline && online.wallet) void api.recordAttempt(TRACK.id).catch(() => { /* offline */ });
+        break;
       case 'checkpoint':
       case 'finish': {
         const idx = e.type === 'finish' ? sim.track.gates.length - 1 : e.index;
@@ -573,8 +617,8 @@ async function showFinish() {
       <div><b>${pb ? fmtDelta(t - pb.time) : '—'}</b><span>vs PB</span></div>
       <div><b>${lead ? fmtDelta(t - lead.time) : fmtDelta(t - TRACK.authorTime)}</b><span>${lead ? 'vs #1' : 'vs target'}</span></div>
     </div>
-    ${trackKind !== 'daily' ? `<div class="note">${trackKind === 'archive' ? 'Archive run: saved as your best here, not on the leaderboard.' : 'Practice track: not on the leaderboard.'}</div>` : !dailyOnline ? '<div class="note">Offline: this time is saved on this device but not posted.</div>' : ''}
-    <div class="note">${valid ? (sim.penalty ? `Includes ${sim.penalty.toFixed(0)} s of fall penalties.` : '') : 'You used checkpoint restart (R), so this run can’t count as a PB or go on the leaderboard.'}</div>
+    ${trackKind !== 'daily' ? `<div class="note">${trackKind === 'archive' ? 'Past track: not on the leaderboard.' : 'Practice: not on the leaderboard.'}</div>` : !dailyOnline ? '<div class="note">Offline: saved on this device.</div>' : ''}
+    <div class="note">${valid ? (sim.penalty ? `Includes +${sim.penalty.toFixed(0)} s penalty.` : '') : 'Used R (checkpoint restart), so this run doesn’t count.'}</div>
     <table class="split-table"><tr><td></td><td>Time</td><td>vs PB</td></tr>${rows}</table>
     <div class="btn-row">
       <button class="btn primary" data-a="retry">Retry (F)</button>
@@ -595,10 +639,10 @@ async function showFinish() {
     const fr = panel.querySelector('#f-rank');
     try {
       const res = await lb.submit(TRACK.id, t, [...sim.splits], sim.version, serializeReplay(lastFinishReplay), { frames: lastFinishReplay.frames.length, clean: sim.cleanSectors.filter(Boolean).length });
-      if (res) { online.announce(res); if (fr) fr.textContent = res.rank ? `#${res.rank}` : '—'; }
+      if (res) { online.announce(res); if (fr) fr.textContent = res.rank ? `#${res.rank + (botsFor === TRACK.id ? bots.filter((b) => b.time < t).length : 0)}` : '—'; }
     } catch (e) { toast((e as Error).message, 'bad'); }
     await refreshBoard();
-    if (fr && fr.textContent === '…') { const mine = board.findIndex((r) => r.me); fr.textContent = mine >= 0 ? `#${mine + 1} / ${board.length}` : '—'; }
+    if (fr && fr.textContent === '…') { const mine = board.find((r) => r.me); fr.textContent = mine ? `#${mine.at} / ${board.length}` : '—'; }
   } else { const fr = panel.querySelector('#f-rank'); if (fr) fr.textContent = '—'; }
 }
 
@@ -773,7 +817,7 @@ async function trajectoryFor(key: string, replay: Replay): Promise<Trajectory | 
   if (replay.trackId !== TRACK.id) return null;
   const k = key + '|' + TRACK.id + '|' + replay.frames.length;
   if (trajCache.has(k)) return trajCache.get(k)!;
-  const t = await simulateTrajectory(TRACK, tuning, replay.frames);
+  const t = await simulateTrajectory(TRACK, replay.physics === verifyVersion() ? DEFAULT_HANDLING : tuning, replay.frames);
   trajCache.set(k, t);
   return t;
 }
@@ -783,18 +827,25 @@ function refreshGhosts() {
   ghosts = [];
   renderer.setGhosts([]);
   if (!settings.ghosts) return;
-  const wanted: { key: string; name: string; replay: Replay }[] = [];
+  const wanted: { key: string; name: string; replay: Replay; color?: number }[] = [];
   try {
     const raw = localStorage.getItem('kerble.replay.' + TRACK.id);
     if (raw) { const r = parseReplay(raw); if (r.physics === sim.version) wanted.push({ key: 'pb', name: 'Your PB', replay: r }); }
   } catch { /* ignore */ }
   for (const [k, v] of ghostPicks) if (v.replay.trackId === TRACK.id) wanted.push({ key: k, name: v.name, replay: v.replay });
+  if (trackKind === 'daily' && botsFor === TRACK.id) {
+    for (const b of bots) {
+      if (ghostPicks.has('lb:bot' + bots.indexOf(b))) continue;
+      const pc = paintCatalog.get(b.paint)?.body ?? PAINTS.find((p) => p.id === b.paint)?.body ?? 0x9fd3ff;
+      wanted.push({ key: 'bot:' + b.name, name: b.name, replay: { v: 1, trackId: TRACK.id, physics: b.physics, time: b.time, frames: b.frames }, color: typeof pc === 'number' ? pc : parseInt(String(pc).replace('#', ''), 16) });
+    }
+  }
   (async () => {
     const built: Ghost[] = [];
-    for (const [i, w] of wanted.slice(0, 4).entries()) {
+    for (const [i, w] of wanted.slice(0, 9).entries()) {
       const traj = await trajectoryFor(w.key, w.replay);
       if (token !== ghostBuildToken) return;
-      if (traj) built.push({ key: w.key, name: w.name, color: GHOST_COLOURS[i % 4], traj });
+      if (traj) built.push({ key: w.key, name: w.name, color: w.color ?? GHOST_COLOURS[i % 4], traj });
     }
     ghosts = built;
     renderer.setGhosts(built.map((g) => ({ name: g.name, color: g.color })));
@@ -926,7 +977,12 @@ function frame(now: number) {
     renderer.setObstacles(sim.obstaclePoses());
     const al = paused ? 1 : acc / DT;
     if (trackKind === 'mp') mp.tick(now, { p: cur.p, q: cur.q, progress: sim.trackIdx / Math.max(1, sim.track.samples.length - 1), raceTime: sim.raceTime });
-    else ghosts.forEach((g, i) => { const gp = trajPose(g.traj, sim.tick, al); renderer.poseGhost(i, gp?.p ?? null, gp?.q ?? null, settings.nameTags); });
+    else ghosts.forEach((g, i) => {
+      const gp = trajPose(g.traj, sim.tick, al);
+      // Hide a name tag while that ghost is right next to you (start line, overtakes) so it never fills the screen.
+      const close = !!gp && Math.hypot(gp.p.x - cur.p.x, gp.p.y - cur.p.y, gp.p.z - cur.p.z) < 9;
+      renderer.poseGhost(i, gp?.p ?? null, gp?.q ?? null, settings.nameTags && !close);
+    });
     renderer.render(prev, cur, paused ? 1 : acc / DT, sim.wheels(), v, sim.drifting, dt, lv, lastInput.brake > 0 && sim.forwardSpeed() > 0.5);
     hud.update(sim.raceTime, sim.nextGate, sim.track.gates.length, sim.forwardSpeed(), cur.p.x, cur.p.z, -heading, dt);
     {
@@ -1013,13 +1069,20 @@ async function getDailyDef(day: string): Promise<TrackDef> {
   const q = new URLSearchParams(location.search);
   const renderDay = q.get('render');
   if (renderDay && /^\d{4}-\d{2}-\d{2}$/.test(renderDay)) {
-    // broadcast mode for the daily video (driven by scripts/render-top100.mjs)
+    // broadcast mode for the daily video (driven by scripts/render-video.mjs)
     document.body.classList.add('photo');
     menu.classList.add('hidden');
     await online.init();
     try {
       await startBroadcast(renderDay, renderer, getDailyDef, async (d) => { await loadTrack(d, 'archive'); }, { n: Number(q.get('n')) || 100, fps: Number(q.get('fps')) || 30 });
     } catch (e) { (window as unknown as { __renderStatus: string }).__renderStatus = 'error: ' + (e as Error).message; }
+    return;
+  }
+  if (q.get('trailer')) {
+    document.body.classList.add('photo');
+    menu.classList.add('hidden');
+    try { await startTrailer(renderer, async (d) => { await loadTrack(d, 'practice'); }, Number(q.get('fps')) || 30); }
+    catch (e) { (window as unknown as { __renderStatus: string }).__renderStatus = 'error: ' + (e as Error).message; }
     return;
   }
   showLoading('Building today’s track…');
@@ -1043,6 +1106,7 @@ async function getDailyDef(day: string): Promise<TrackDef> {
   } catch { dailyDef = TEST_TRACK; dailyOnline = false; }
   await loadTrack(dailyDef, 'daily');
   await Promise.race([onlineReady, new Promise((r) => setTimeout(r, 2500))]);
+  setTimeout(() => { void ensureBots().then(() => { if (state === 'menu') { void refreshBoard(); refreshGhosts(); } }); }, 1200);
   hideLoading();
   applyTouch();
   toMenu();
