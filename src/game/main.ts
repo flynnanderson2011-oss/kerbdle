@@ -11,7 +11,7 @@ import type { TrackDef } from '../sim/track';
 import { buildValidTrack, dailySpec, dailyTrack } from '../sim/generator';
 import { LOCATION_IDS, LOCATIONS, MUTATOR_LABELS, type LocationId } from '../sim/locations';
 import { fmtDelta, fmtTime, Hud } from './hud';
-import { Input, mountTouch } from './input';
+import { Input, isTypingTarget, mountTouch } from './input';
 import { getLeaderboard, type LbRow } from './leaderboard';
 import { PAINTS, Renderer } from './renderer';
 import { ACTION_LABELS, type Action, DEFAULT_SETTINGS, keyLabel, loadPB, loadSettings, padLabel, savePB, saveSettings, type Settings } from './settings';
@@ -219,6 +219,7 @@ const tunePanel = new TuningPanel(app, tuning, () => { if (sim) Object.assign(si
 const tuneBtn = isAdmin ? el(`<button class="tune-btn hidden">TUNE</button>`) : null;
 tuneBtn?.addEventListener('click', () => tunePanel.toggle());
 window.addEventListener('keydown', (e) => {
+  if (isTypingTarget(e.target)) return;
   if (e.code === 'Backquote') tunePanel.toggle();
   if (e.code === 'KeyP' && isAdmin && state === 'race') autopilot = autopilot ? null : new Bot(sim);
 });
@@ -734,6 +735,15 @@ app.addEventListener('click', (e) => {
 });
 sheet.addEventListener('click', (e) => { if (e.target === sheet) closeSheet(); });
 window.addEventListener('keydown', (e) => {
+  if (isTypingTarget(e.target)) {
+    // Enter in a text box presses the button next to it (save name, send chat, join lobby…)
+    if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') {
+      const btn = (e.target as HTMLElement).closest('.form-row')?.querySelector('button') as HTMLButtonElement | null;
+      if (btn) { e.preventDefault(); btn.click(); }
+    }
+    if (e.code === 'Escape') (e.target as HTMLElement).blur();
+    return;
+  }
   if (state === 'menu' && e.code === 'Escape') { closeSheet(); closeGarage(); }
   if (state === 'menu' && e.code === 'Enter' && settingsEl.classList.contains('hidden') && sheet.classList.contains('hidden') && adminPanel.el.classList.contains('hidden') && paintEditor.el.classList.contains('hidden') && garageEl.classList.contains('hidden')) startRace();
   if (state === 'race' && !finishEl.classList.contains('hidden') && e.code === 'Enter' && trackKind !== 'mp') restart();

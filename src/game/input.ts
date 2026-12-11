@@ -22,6 +22,7 @@ export class Input {
 
   constructor(private settings: () => Settings) {
     window.addEventListener('keydown', (e) => {
+      if (isTypingTarget(e.target)) return; // typing a name, chat, code… not driving
       if (this.onAnyKey && this.onAnyKey(e.code)) { e.preventDefault(); return; }
       if (e.code === 'Backquote') return;
       const s = this.settings();
@@ -173,4 +174,14 @@ export function mountTouch(root: HTMLElement, input: Input, onButton: (a: EdgeAc
   (el.querySelector('.t-r') as HTMLElement).addEventListener('pointerdown', () => onButton('checkpoint'));
   (el.querySelector('.t-p') as HTMLElement).addEventListener('pointerdown', () => onButton('pause'));
   return el;
+}
+
+/** true when a key press belongs to a text box (names, emails, chat, codes, admin forms) */
+export function isTypingTarget(t: EventTarget | null): boolean {
+  const el = t as HTMLElement | null;
+  if (!el || !el.tagName) return false;
+  if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  if (el.tagName !== 'INPUT') return false;
+  const type = (el as HTMLInputElement).type;
+  return !['checkbox', 'radio', 'range', 'color', 'button', 'submit', 'file'].includes(type);
 }
