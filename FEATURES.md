@@ -69,6 +69,8 @@ Every feature from the build brief and our chats, with where it stands. Updated 
 | Daily "everyone at once" video at 4 pm AEST: every player's run in one race (vertical 720×1280), live top 5, results card with the top 5 times and most attempts | ✅ GitHub Actions → GitHub Releases |
 | Auto-posting the daily video to YouTube Shorts, TikTok and Instagram Reels | ✅ ⚙️ Needs the platform secrets in GitHub (see README) |
 | 5 bot drivers on every daily track (real simulated runs, shown on the board and as ghosts) | ✅ |
+| Ghost picker: choose up to 6 ghosts (your PB, bots, any player with a replay), saved per track | ✅ |
+| Wordle-style "Share result" (day number, time, rank, a square per sector vs #1) | ✅ |
 | Trailer render (`?trailer=1`, `node scripts/render-video.mjs trailer`) | ✅ |
 | Upload to YouTube | ⚙️ Optional auto-upload with your OAuth secrets; otherwise download + copy title/description |
 
