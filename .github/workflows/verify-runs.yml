@@ -1,0 +1,17 @@
+# Re-simulates every pending leaderboard run with the shared physics code.
+name: Verify runs
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx tsx scripts/verify-runs.ts
+        env: { KERBDLE_RENDER_KEY: '${{ secrets.KERBDLE_RENDER_KEY }}' }
