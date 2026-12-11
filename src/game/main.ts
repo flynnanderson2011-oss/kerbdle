@@ -8,7 +8,7 @@ import { selftest } from '../sim/selftest';
 import { DT, Sim, TICK_RATE, rotate, type Q4, type V3 } from '../sim/sim';
 import { TEST_TRACK } from '../sim/tracks/testTrack';
 import type { TrackDef } from '../sim/track';
-import { buildValidTrack, dailySpec, dailyTrack } from '../sim/generator';
+import { buildValidTrack, dailySpec, dailyTrack, dayNumber } from '../sim/generator';
 import { LOCATION_IDS, LOCATIONS, MUTATOR_LABELS, type LocationId } from '../sim/locations';
 import { fmtDelta, fmtTime, Hud } from './hud';
 import { Input, isTypingTarget, mountTouch } from './input';
@@ -130,7 +130,10 @@ const menu = el(`<div class="screen menu">
         <div><b id="d-rank">—</b><span>Rank</span></div>
         <div><b id="d-next">--:--:--</b><span>New track in</span></div>
       </div>
-      <button class="btn primary race" data-a="drive">RACE <kbd>Enter</kbd></button>
+      <div class="race-row">
+        <button class="btn primary race" data-a="drive">RACE <kbd>Enter</kbd></button>
+        <button class="btn ghosts-btn" data-a="ghosts" title="Pick the ghosts you race">Ghosts <b id="g-count">0</b></button>
+      </div>
     </section>
     <nav class="tiles">
       ${tile('single', ICON.single, 'Solo', '')}
@@ -357,8 +360,8 @@ async function showLeaderboard(tab: 'today' | 'season' = 'today') {
   const best = rows[0].time;
   body.className = '';
   body.innerHTML = `<table class="lb"><thead><tr><th>#</th><th>Driver</th><th>Time</th><th>Gap</th><th></th></tr></thead><tbody>${rows.map((r, i) =>
-    `<tr class="${r.me ? 'me' : ''}"><td>${r.at || i + 1}</td><td>${esc(r.name)}${r.status === 'pending' ? ' <small class="dim" title="Waiting for the re-simulation check">•</small>' : ''}</td><td class="mono">${fmtTime(r.time)}</td><td class="mono dim">${i ? '+' + (r.time - best).toFixed(3) : '—'}</td><td class="lb-act">${r.hasReplay ? `<button class="mini ${ghostPicks.has('lb:' + r.id) ? 'on' : ''}" data-ghost="${esc(r.id)}">Ghost</button><button class="mini" data-watch="${esc(r.id)}">Watch</button>` : ''}</td></tr>`).join('')}</tbody></table>
-    <p class="note">Tap Ghost to race someone (up to 3).</p>`;
+    `<tr class="${r.me ? 'me' : ''}"><td>${r.at || i + 1}</td><td>${esc(r.name)}${r.status === 'pending' ? ' <small class="dim" title="Waiting for the re-simulation check">•</small>' : ''}</td><td class="mono">${fmtTime(r.time)}</td><td class="mono dim">${i ? '+' + (r.time - best).toFixed(3) : '—'}</td><td class="lb-act">${r.hasReplay ? `<button class="mini ${ghostSelection(D.id).includes(ghostKeyFor(r)) ? 'on' : ''}" data-ghost="${esc(r.id)}">Ghost</button><button class="mini" data-watch="${esc(r.id)}">Watch</button>` : ''}</td></tr>`).join('')}</tbody></table>
+    <p class="note">Tap Ghost to race them (up to 6). Manage them all under Ghosts.</p>`;
 }
 
 function chart(points: [number, number][], w = 560, h = 140): string {
@@ -622,6 +625,8 @@ async function showFinish() {
     <table class="split-table"><tr><td></td><td>Time</td><td>vs PB</td></tr>${rows}</table>
     <div class="btn-row">
       <button class="btn primary" data-a="retry">Retry (F)</button>
+      ${valid && trackKind === 'daily' ? '<button class="btn" data-a="share-result">Share result</button>' : ''}
+      <button class="btn" data-a="ghosts">Ghosts</button>
       <button class="btn" data-a="watch-last">Watch replay</button>
       <button class="btn" data-a="share-last">Share replay</button>
       <button class="btn" data-a="leaderboard">Leaderboard</button>
@@ -743,8 +748,8 @@ app.addEventListener('click', (e) => {
     void online.handleClick(target, (m) => { if (m) garageMode = m; garageEl.innerHTML = `<div class="garage-panel">${online.garageHtml(garageMode)}</div>`; });
     return;
   }
-  const a = target.closest('[data-a]')?.getAttribute('data-a');
-  if (!a) return;
+  // Not every button has data-a (track picks, ghost and watch buttons use their own data-*), so don't bail out here.
+  const a = target.closest('[data-a]')?.getAttribute('data-a') ?? '';
   if (a === 'drive') { if (dailyDef && TRACK.id !== dailyDef.id) loadTrack(dailyDef, 'daily').then(startRace); else startRace(); }
   const loc = (target.closest('[data-loc]') as HTMLElement | null)?.dataset.loc as LocationId | undefined;
   if (loc) playPractice(loc);
@@ -760,6 +765,16 @@ app.addEventListener('click', (e) => {
   if (a === 'install') installApp();
   if (a === 'watch-last' && lastFinishReplay) openViewer(lastFinishReplay, 'Your run');
   if (a === 'share-last' && lastFinishReplay) shareReplay(lastFinishReplay);
+  if (a === 'share-result') void shareResult();
+  const gpBtn = target.closest('[data-gp]') as HTMLElement | null;
+  if (gpBtn) {
+    const key = gpBtn.dataset.gp!;
+    const row = gpBtn.dataset.row ? pickerRows.find((r) => r.id === gpBtn.dataset.row) : undefined;
+    gpBtn.classList.add('busy');
+    void setGhost(TRACK.id, key, !ghostSelection().includes(key), row).then(() => renderGhostPicker());
+  }
+  if (target.closest('[data-gp-clear]')) { saveGhostSel(TRACK.id, []); refreshGhosts(); renderGhostPicker(); }
+  if (a === 'ghosts') void openGhostPicker();
   const gBtn = target.closest('[data-ghost]') as HTMLElement | null;
   if (gBtn) toggleGhost(gBtn.dataset.ghost!, gBtn);
   const wBtn = target.closest('[data-watch]') as HTMLElement | null;
@@ -821,28 +836,65 @@ async function trajectoryFor(key: string, replay: Replay): Promise<Trajectory | 
   trajCache.set(k, t);
   return t;
 }
+// Which ghosts you race is your pick, saved per track. Until you pick, it's your PB + the 3 fastest bots.
+const MAX_GHOSTS = 6;
+const GHOST_SEL_KEY = 'kerbdle.ghostSel';
+const ghostFetching = new Set<string>();
+function ghostSelMap(): Record<string, string[]> {
+  try { const m = JSON.parse(localStorage.getItem(GHOST_SEL_KEY) ?? '{}'); return m && typeof m === 'object' ? m : {}; } catch { return {}; }
+}
+function saveGhostSel(trackId: string, keys: string[]) {
+  const m = ghostSelMap();
+  delete m[trackId];
+  m[trackId] = [...new Set(keys)].slice(0, MAX_GHOSTS + 1); // +1: 'pb' is kept even before you have one
+  const ids = Object.keys(m);
+  for (const id of ids.slice(0, Math.max(0, ids.length - 12))) delete m[id]; // keep the last 12 tracks
+  try { localStorage.setItem(GHOST_SEL_KEY, JSON.stringify(m)); } catch { /* storage full */ }
+}
+function botsOn(trackId: string) { return botsFor === trackId && dailyDef?.id === trackId ? bots : []; }
+function ghostSelection(trackId = TRACK.id): string[] {
+  const saved = ghostSelMap()[trackId];
+  if (Array.isArray(saved)) return saved;
+  return ['pb', ...[...botsOn(trackId)].sort((a, b) => a.time - b.time).slice(0, 3).map((b) => 'bot:' + b.name)];
+}
+function pbReplay(trackId = TRACK.id): Replay | null {
+  try {
+    const raw = localStorage.getItem('kerble.replay.' + trackId);
+    if (!raw) return null;
+    const r = parseReplay(raw);
+    return r.physics === sim.version ? r : null;
+  } catch { return null; }
+}
+function paintColour(id: string): number {
+  const pc = paintCatalog.get(id)?.body ?? PAINTS.find((p) => p.id === id)?.body ?? 0x9fd3ff;
+  return typeof pc === 'number' ? pc : parseInt(String(pc).replace('#', ''), 16);
+}
+const ghostKeyFor = (r: LbRow) => (r.id.startsWith('bot') && r.replay ? 'bot:' + r.name : 'lb:' + r.id);
 function refreshGhosts() {
   if (trackKind === 'mp') return;
   const token = ++ghostBuildToken;
   ghosts = [];
   renderer.setGhosts([]);
-  if (!settings.ghosts) return;
   const wanted: { key: string; name: string; replay: Replay; color?: number }[] = [];
-  try {
-    const raw = localStorage.getItem('kerble.replay.' + TRACK.id);
-    if (raw) { const r = parseReplay(raw); if (r.physics === sim.version) wanted.push({ key: 'pb', name: 'Your PB', replay: r }); }
-  } catch { /* ignore */ }
-  for (const [k, v] of ghostPicks) if (v.replay.trackId === TRACK.id) wanted.push({ key: k, name: v.name, replay: v.replay });
-  if (trackKind === 'daily' && botsFor === TRACK.id) {
-    for (const b of bots) {
-      if (ghostPicks.has('lb:bot' + bots.indexOf(b))) continue;
-      const pc = paintCatalog.get(b.paint)?.body ?? PAINTS.find((p) => p.id === b.paint)?.body ?? 0x9fd3ff;
-      wanted.push({ key: 'bot:' + b.name, name: b.name, replay: { v: 1, trackId: TRACK.id, physics: b.physics, time: b.time, frames: b.frames }, color: typeof pc === 'number' ? pc : parseInt(String(pc).replace('#', ''), 16) });
+  for (const key of ghostSelection()) {
+    if (key === 'pb') {
+      const r = pbReplay();
+      if (r) wanted.push({ key, name: 'Your PB', replay: r });
+    } else if (key.startsWith('bot:')) {
+      const b = botsOn(TRACK.id).find((x) => 'bot:' + x.name === key);
+      if (b) wanted.push({ key, name: b.name, replay: { v: 1, trackId: TRACK.id, physics: b.physics, time: b.time, frames: b.frames }, color: paintColour(b.paint) });
+    } else if (key.startsWith('lb:')) {
+      const c = ghostPicks.get(key);
+      if (c && c.replay.trackId === TRACK.id) wanted.push({ key, name: c.name, replay: c.replay });
+      else void fetchGhost(key);
     }
   }
+  const count = menu.querySelector('#g-count') as HTMLElement | null;
+  if (count) count.textContent = settings.ghosts ? String(wanted.length) : 'off';
+  if (!settings.ghosts) return;
   (async () => {
     const built: Ghost[] = [];
-    for (const [i, w] of wanted.slice(0, 9).entries()) {
+    for (const [i, w] of wanted.slice(0, MAX_GHOSTS).entries()) {
       const traj = await trajectoryFor(w.key, w.replay);
       if (token !== ghostBuildToken) return;
       if (traj) built.push({ key: w.key, name: w.name, color: w.color ?? GHOST_COLOURS[i % 4], traj });
@@ -851,17 +903,22 @@ function refreshGhosts() {
     renderer.setGhosts(built.map((g) => ({ name: g.name, color: g.color })));
   })();
 }
-async function toggleGhost(id: string, btn: HTMLElement) {
-  const key = 'lb:' + id;
-  if (ghostPicks.has(key)) { ghostPicks.delete(key); btn.classList.remove('on'); return; }
-  if ([...ghostPicks.keys()].length >= 3) { btn.textContent = 'Max 3'; return; }
-  const row = board.find((r) => r.id === id);
+/** Download a leaderboard ghost that's picked but not cached yet (e.g. after a reload). */
+async function fetchGhost(key: string) {
+  if (ghostFetching.has(key) || ghostPicks.has(key)) return;
+  const row = board.find((r) => ghostKeyFor(r) === key);
   if (!row) return;
-  const raw = await (await getLeaderboard()).replay(row);
-  if (!raw) return;
+  ghostFetching.add(key);
+  try { if (await cacheGhost(row) && state !== 'race') refreshGhosts(); } finally { ghostFetching.delete(key); }
+}
+async function cacheGhost(row: LbRow): Promise<boolean> {
+  const key = ghostKeyFor(row);
+  if (ghostPicks.has(key)) return true;
+  let raw: string | null = null;
+  try { raw = await (await getLeaderboard()).replay(row); } catch { raw = null; }
+  if (!raw) return false;
   const replay = parseReplay(raw);
   ghostPicks.set(key, { name: row.name, replay });
-  btn.classList.add('on');
   // everyone who downloads a pending run re-simulates it anyway: report what we got
   if (row.status === 'pending' && row.runId != null && replay.physics === verifyVersion()) {
     void trajectoryFor(key, replay).then((t) => {
@@ -869,6 +926,62 @@ async function toggleGhost(id: string, btn: HTMLElement) {
       if (ms == null || Math.abs(ms - Math.round(row.time * 1000)) > 2) void api.reportResim(row.runId!, ms).catch(() => { /* ignore */ });
     });
   }
+  return true;
+}
+/** Turn one ghost on/off for a track. Returns whether it's now on. */
+/** Picks that can actually race right now ('pb' stays saved but only counts once you have a PB). */
+const livePicks = (trackId: string, sel = ghostSelection(trackId)) => sel.filter((k) => k !== 'pb' || !!pbReplay(trackId));
+async function setGhost(trackId: string, key: string, on: boolean, row?: LbRow): Promise<boolean> {
+  const sel = ghostSelection(trackId).filter((k) => k !== key);
+  if (on) {
+    if (livePicks(trackId, sel).length >= MAX_GHOSTS) { toast(`Up to ${MAX_GHOSTS} ghosts. Turn one off first.`); return false; }
+    if (key.startsWith('lb:') && !(row && await cacheGhost(row))) { toast('Couldn’t download that ghost.', 'bad'); return false; }
+    sel.push(key);
+    if (!settings.ghosts) { settings.ghosts = true; saveSettings(settings); }
+  }
+  saveGhostSel(trackId, sel);
+  if (trackId === TRACK.id) refreshGhosts();
+  return on;
+}
+async function toggleGhost(id: string, btn: HTMLElement) {
+  const D = dailyDef ?? TRACK;
+  const row = board.find((r) => r.id === id);
+  if (!row) return;
+  const key = ghostKeyFor(row);
+  const on = await setGhost(D.id, key, !ghostSelection(D.id).includes(key), row);
+  btn.classList.toggle('on', on);
+}
+let pickerRows: LbRow[] = [];
+async function openGhostPicker() {
+  const T = TRACK;
+  const daily = dailyDef?.id === T.id;
+  openSheet('Ghosts', `<div class="gp-head"><span id="gp-count"></span><button class="link" data-gp-clear>Clear all</button></div><div id="gp-body" class="note">Loading…</div>`);
+  pickerRows = [];
+  if (daily) {
+    await ensureBots().catch(() => { /* bots are optional */ });
+    try { pickerRows = withBots(await (await getLeaderboard()).top(T.id, 100), T.id); } catch { pickerRows = withBots([], T.id); }
+    board = pickerRows;
+  }
+  if (TRACK.id !== T.id || sheet.classList.contains('hidden')) return;
+  renderGhostPicker();
+}
+function renderGhostPicker() {
+  const body = sheet.querySelector('#gp-body') as HTMLElement | null;
+  if (!body) return;
+  const sel = ghostSelection();
+  const pb = pbReplay();
+  const row = (key: string, name: string, time: number | null, colour: number, extra = '', rank = '') =>
+    `<button class="gp-row ${sel.includes(key) ? 'on' : ''}" data-gp="${esc(key)}"${extra}><span class="gp-rk">${rank}</span><span class="gp-dot" style="background:#${colour.toString(16).padStart(6, '0')}"></span><span class="gp-name">${esc(name)}</span><span class="gp-time mono">${time != null ? fmtTime(time) : ''}</span><span class="gp-tick" aria-hidden="true"></span></button>`;
+  const others = pickerRows.filter((r) => !r.me && r.hasReplay).slice(0, 30);
+  body.className = 'gp-list';
+  body.innerHTML = `
+    <div class="gp-sec">You</div>
+    ${pb ? row('pb', 'Your PB', pb.time ?? null, GHOST_COLOURS[0]) : '<div class="note">Finish a run here to get your PB ghost.</div>'}
+    ${dailyDef?.id === TRACK.id ? `<div class="gp-sec">Today’s drivers</div>${others.length ? others.map((r, i) => row(ghostKeyFor(r), r.name, r.time, ghostKeyFor(r).startsWith('bot:') ? paintColour(botsOn(TRACK.id).find((b) => b.name === r.name)?.paint ?? '') : GHOST_COLOURS[(i % 3) + 1], ` data-row="${esc(r.id)}"`, String(r.at || i + 1))).join('') : '<div class="note">No other runs yet.</div>'}`
+      : '<div class="note">On the daily track you can also race other players and the bots.</div>'}
+    <p class="note">Your picks race with you every run on this track.${settings.ghosts ? '' : ' Ghosts are off in Settings; picking one turns them back on.'}</p>`;
+  const c = sheet.querySelector('#gp-count') as HTMLElement | null;
+  if (c) c.textContent = `${livePicks(TRACK.id, sel).length} / ${MAX_GHOSTS} picked`;
 }
 function trajPose(t: Trajectory, tick: number, alpha: number): { p: V3; q: Q4 } | null {
   if (tick > t.ticks) tick = t.ticks;
@@ -938,6 +1051,37 @@ viewerEl.addEventListener('click', (e) => { const c = (e.target as HTMLElement).
 
 function alertNote(text: string) {
   openSheet('Replay', `<p class="note">${esc(text)}</p>`);
+}
+/** Wordle-style result to paste into chats: day number, time, rank and one square per sector vs today's #1. */
+function resultText(): string {
+  const day = TRACK.id.replace(/^daily-/, '').slice(0, 10);
+  const no = dayNumber(day) - dayNumber('2026-12-09'); // 10 Dec 2026 = Kerbdle #1
+  const rankTxt = (finishEl.querySelector('#f-rank')?.textContent ?? '').replace(/\s*\/.*$/, '').trim();
+  const lead = board.find((r) => !r.me && r.splits.length === sim.splits.length);
+  const sq = sim.splits.map((s, i) => {
+    if (!lead || lead.time >= sim.finishTime) return sim.cleanSectors[i] ? '🟩' : '🟨';
+    const mine = s - (sim.splits[i - 1] ?? 0), theirs = lead.splits[i] - (lead.splits[i - 1] ?? 0);
+    const d = mine - theirs;
+    return d <= 0.15 ? '🟩' : d <= 0.6 ? '🟨' : '🟥';
+  }).join('');
+  return [
+    `Kerbdle #${no} · ${TRACK.placeName}`,
+    `⏱ ${fmtTime(sim.finishTime)}${rankTxt.startsWith('#') ? ` · ${rankTxt} of ${board.length}` : ''}`,
+    sq,
+    'kerbdle.netlify.app',
+  ].join('\n');
+}
+async function shareResult() {
+  const text = resultText();
+  const note = finishEl.querySelector('#share-note') as HTMLElement | null;
+  try {
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ text }); return; }
+    await navigator.clipboard.writeText(text);
+    if (note) note.textContent = 'Result copied. Paste it anywhere.';
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') return;
+    if (note) note.innerHTML = `Copy this: <textarea class="share-input" rows="4" readonly>${esc(text)}</textarea>`;
+  }
 }
 async function shareReplay(r: Replay) {
   const url = `${location.origin}${location.pathname}#r=${replayToLink(r)}`;

@@ -311,7 +311,8 @@ export class Online {
   // ── videos ─────────────────────────────────────────────────────────────
   async showVideos() {
     const v = this.pub?.videos;
-    const uploads = v?.youtube_playlist || (v?.youtube_channel?.startsWith('UC') ? 'UU' + v.youtube_channel.slice(2) : '');
+    // Kerbdle's uploads are all vertical Shorts. YouTube's plain uploads list (UU…) won't embed when a channel only has Shorts, but the Shorts list (UUSH…) does.
+    const uploads = v?.youtube_playlist || (v?.youtube_channel?.startsWith('UC') ? 'UUSH' + v.youtube_channel.slice(2) : '');
     let jobs: { day: string; url: string | null; status: string }[] = [];
     if (this.online) {
       try { const r = await supa().from('video_jobs').select('day,url,status').eq('status', 'done').order('day', { ascending: false }).limit(14); jobs = r.data ?? []; } catch { /* none */ }
@@ -320,9 +321,9 @@ export class Online {
     this.ctx.openSheet('Videos', `
       ${v?.live ? `<div class="banner live"><b>LIVE</b> The official stream is on.</div>${liveEmbed ? `<div class="vid"><iframe src="${esc(liveEmbed)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>` : v.live_url ? `<a class="btn" href="${esc(v.live_url)}" target="_blank" rel="noopener">Watch the stream</a>` : ''}` : ''}
       <div class="eyebrow" style="margin-top:12px">Daily race videos</div>
-      ${jobs.length ? `<div class="vlist">${jobs.map((j) => `<a class="arch" href="${esc(j.url!)}" target="_blank" rel="noopener"><b>${esc(j.day)}</b><span>Top 100 race</span></a>`).join('')}</div>` : '<p class="note">The first daily video arrives after 4 pm.</p>'}
+      ${jobs.length ? `<div class="vlist">${jobs.map((j) => `<a class="arch" href="${esc(j.url!)}" target="_blank" rel="noopener"><b>${esc(j.day)}</b><span>Everyone at once</span></a>`).join('')}</div>` : '<p class="note">The first daily video arrives after 4 pm.</p>'}
       <div class="eyebrow" style="margin-top:18px">Channel</div>
-      ${uploads ? `<div class="vid"><iframe src="https://www.youtube.com/embed/videoseries?list=${esc(uploads)}" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe></div>` : ''}
+      ${uploads ? `<div class="vid tall"><iframe src="https://www.youtube.com/embed/videoseries?list=${esc(uploads)}" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe></div>` : ''}
       <a class="btn small" href="https://www.youtube.com/@Kerbdle" target="_blank" rel="noopener">YouTube</a>`);
   }
 
