@@ -43,7 +43,7 @@ Everything can be rebound in **Settings**; mouse and tilt steering are there too
 | The game (static files) | Netlify (`kerbdle.netlify.app`) | Free |
 | Accounts, leaderboards, coins, shop, admin data, multiplayer messaging | Supabase project **kerbdle** (Tokyo) | Free tier |
 | Run verifier (re-simulates every pending run) | GitHub Actions, every 30 min | Free (public repo) |
-| Daily "top 100 at once" video | GitHub Actions, 06:35 UTC daily → GitHub Releases | Free (public repo) |
+| Daily "everyone at once" video + auto-posting | GitHub Actions, 06:35 UTC daily → GitHub Releases → YouTube/TikTok/Instagram | Free (public repo) |
 
 ### Supabase
 - Project URL and publishable key are in `src/net/supa.ts`. The publishable key is **meant** to be public; every table has row-level security and every write that matters goes through a database function that checks the caller (`supabase/schema.sql`).
@@ -57,8 +57,18 @@ Everything can be rebound in **Settings**; mouse and tilt steering are there too
 ### GitHub Actions (one-time setup)
 1. Open the game, go to **Admin → Videos**, copy the **render key**.
 2. On GitHub: repository **Settings → Secrets and variables → Actions → New repository secret**. Name: `KERBDLE_RENDER_KEY`, value: the key.
-3. That's it. `verify-runs.yml` checks runs every 30 minutes; `daily-video.yml` renders the video after each close. Both can be run by hand from the **Actions** tab ("Run workflow"); the video one takes a date.
-4. **Optional YouTube auto-upload:** make an OAuth client in Google Cloud (YouTube Data API v3), get a refresh token once, add secrets `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN`, and a repository **variable** `YT_AUTO_UPLOAD` = `true`. Off by default. Without it, use Admin → Videos → Download + "Copy YouTube text".
+3. `verify-runs.yml` then checks runs every 30 minutes, and `daily-video.yml` renders the daily video. Both can be run by hand from the **Actions** tab ("Run workflow"); the video one takes a date.
+
+### The daily video and auto-posting
+At **4:35 pm AEST** every day `daily-video.yml` renders **every player's best run racing at once** (plus the 5 house bots) as a vertical 720×1280 video: date + track title, the race with a live top 5, then a results card with the **top 5 times** and **who had the most attempts**. It's attached to a GitHub Release, shown in the game's Videos tab, and posted to each platform whose secrets you've added (same secrets page as above):
+
+| Platform | Secrets | One-time setup |
+|---|---|---|
+| YouTube (as a Short) | `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` | Google Cloud console → new project → enable **YouTube Data API v3** → OAuth consent screen (External, add yourself as a test user) → Credentials → OAuth client (Desktop). Get a refresh token once with the [OAuth Playground](https://developers.google.com/oauthplayground) (gear icon → use your own client id/secret → scope `https://www.googleapis.com/auth/youtube.upload` → sign in as the Kerbdle channel). |
+| TikTok | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `TIKTOK_REFRESH_TOKEN` | developers.tiktok.com → create an app → add **Content Posting API** (Direct Post) and the `video.publish` scope → authorise @kerbdle once to get a refresh token (valid 1 year). Until TikTok reviews the app, posts go up as private ("only me"). |
+| Instagram (as a Reel) | `IG_USER_ID`, `IG_ACCESS_TOKEN` | Make @kerbdle a Professional (Creator/Business) account → developers.facebook.com → app → **Instagram API with Instagram Login** → add @kerbdle as a tester → generate a long-lived token with `instagram_business_content_publish`. The script refreshes it each run. |
+
+Without a platform's secrets, that platform is skipped and the video is still made. To post a past day again: Actions → Daily race video → Run workflow.
 
 ### Deploying a new version of the game
 ```bash
@@ -123,9 +133,10 @@ src/game/           browser: renderer, world builder, HUD, input, audio, menus
   multiplayer.ts      Supabase Realtime lobbies and races
   painteditor.ts      creator paint editor
   admin.ts            admin panel
-  broadcast.ts        "top 100 at once" render mode (?render=YYYY-MM-DD)
+  broadcast.ts        daily video render mode (?render=YYYY-MM-DD)
+  trailer.ts          trailer render mode (?trailer=1)
 src/net/supa.ts     Supabase client + API wrappers
 supabase/schema.sql the whole database: tables, security, functions, nightly job
-scripts/            verifier, video renderer, YouTube uploader, test tools
+scripts/            verifier, video renderer, auto-poster, test tools
 .github/workflows/  tests, run verifier, daily video
 ```

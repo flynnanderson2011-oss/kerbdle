@@ -66,7 +66,10 @@ Every feature from the build brief and our chats, with where it stands. Updated 
 |---|---|
 | Videos tab: official channel playlist, daily renders | ✅ ⚙️ Set the channel id in Admin → Videos |
 | LIVE banner + embedded stream | 🟡 Manual toggle (auto-detect needs a YouTube API key) |
-| Daily "top 100 at once" render (live top 10, results with season points) | ✅ GitHub Actions → GitHub Releases |
+| Daily "everyone at once" video at 4 pm AEST: every player's run in one race (vertical 720×1280), live top 5, results card with the top 5 times and most attempts | ✅ GitHub Actions → GitHub Releases |
+| Auto-posting the daily video to YouTube Shorts, TikTok and Instagram Reels | ✅ ⚙️ Needs the platform secrets in GitHub (see README) |
+| 5 bot drivers on every daily track (real simulated runs, shown on the board and as ghosts) | ✅ |
+| Trailer render (`?trailer=1`, `node scripts/render-video.mjs trailer`) | ✅ |
 | Upload to YouTube | ⚙️ Optional auto-upload with your OAuth secrets; otherwise download + copy title/description |
 
 ## Polish
