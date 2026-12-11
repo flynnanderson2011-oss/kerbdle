@@ -1,0 +1,59 @@
+# After each daily window closes (06:00 UTC = 4 pm AEST), render the top 100
+# runs racing at once, attach the MP4 to a GitHub release and tell the game.
+name: Daily top-100 video
+on:
+  schedule:
+    - cron: '35 6 * * *'
+  workflow_dispatch:
+    inputs:
+      day:
+        description: 'Day to render (YYYY-MM-DD). Empty = the day that just closed.'
+        required: false
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      KERBDLE_RENDER_KEY: '${{ secrets.KERBDLE_RENDER_KEY }}'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npm run build
+      - name: Pick the day
+        id: day
+        run: |
+          D="${{ github.event.inputs.day }}"
+          if [ -z "$D" ]; then D=$(date -u -d '-6 hours -1 day' +%F); fi
+          echo "day=$D" >> "$GITHUB_OUTPUT"
+      - name: Render
+        run: |
+          npx vite preview --port 4173 --strictPort &
+          sleep 4
+          node scripts/render-top100.mjs ${{ steps.day.outputs.day }} kerbdle-${{ steps.day.outputs.day }}.mp4
+      - name: Publish release
+        id: rel
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          D=${{ steps.day.outputs.day }}
+          gh release delete video-$D --yes --cleanup-tag 2>/dev/null || true
+          gh release create video-$D kerbdle-$D.mp4 --title "Kerbdle $D: top 100 at once" --notes "The top 100 runs from the $D daily track, all racing at the same time."
+          echo "url=https://github.com/${{ github.repository }}/releases/download/video-$D/kerbdle-$D.mp4" >> "$GITHUB_OUTPUT"
+      - name: Tell the game
+        if: ${{ env.KERBDLE_RENDER_KEY != '' }}
+        run: |
+          curl -sf -X POST "https://gwnpzohxkrijnpfoefzm.supabase.co/rest/v1/rpc/video_job_update" \
+            -H "apikey: sb_publishable_kF0R0sZalwlJGLFvNWuAeQ_PxbLpch0" -H "content-type: application/json" \
+            -d "{\"p_key\":\"$KERBDLE_RENDER_KEY\",\"p_day\":\"${{ steps.day.outputs.day }}\",\"p_status\":\"done\",\"p_url\":\"${{ steps.rel.outputs.url }}\"}"
+      - name: Upload to YouTube (only if you turned it on)
+        if: ${{ vars.YT_AUTO_UPLOAD == 'true' }}
+        env:
+          YT_CLIENT_ID: '${{ secrets.YT_CLIENT_ID }}'
+          YT_CLIENT_SECRET: '${{ secrets.YT_CLIENT_SECRET }}'
+          YT_REFRESH_TOKEN: '${{ secrets.YT_REFRESH_TOKEN }}'
+        run: node scripts/youtube-upload.mjs kerbdle-${{ steps.day.outputs.day }}.mp4 "Kerbdle ${{ steps.day.outputs.day }}: the top 100 racing at once" "Every day at 4 pm AEST a new Kerbdle track drops. These are the top 100 runs from ${{ steps.day.outputs.day }}, all on track together. Play: https://kerbdle.netlify.app"
