@@ -99,6 +99,8 @@ export const api = {
   mpResult: (lobby: string, position: number, players: number, timeMs: number | null) =>
     rpc<number>('record_mp_result', { p_lobby: lobby, p_position: position, p_players: players, p_time_ms: timeMs }),
   claimAdmin: (code: string) => rpc<boolean>('claim_admin', { p_code: code }),
+  recordAttempt: (track: string) => rpc<number>('record_attempt', { p_track: track }),
+  daySummary: (day: string) => rpc<{ players: number; attempts: number; most: { username: string; count: number } | null }>('get_day_summary', { p_day: day }),
 };
 
 /** Upload a creator's livery PNG to Storage and return its public URL. */
