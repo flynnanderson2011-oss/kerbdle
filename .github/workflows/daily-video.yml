@@ -56,4 +56,5 @@ jobs:
           YT_CLIENT_ID: '${{ secrets.YT_CLIENT_ID }}'
           YT_CLIENT_SECRET: '${{ secrets.YT_CLIENT_SECRET }}'
           YT_REFRESH_TOKEN: '${{ secrets.YT_REFRESH_TOKEN }}'
-        run: node scripts/youtube-upload.mjs kerbdle-${{ steps.day.outputs.day }}.mp4 "Kerbdle ${{ steps.day.outputs.day }}: the top 100 racing at once" "Every day at 4 pm AEST a new Kerbdle track drops. These are the top 100 runs from ${{ steps.day.outputs.day }}, all on track together. Play: https://kerbdle.netlify.app"
+        run: |
+          node scripts/youtube-upload.mjs kerbdle-${{ steps.day.outputs.day }}.mp4 "Kerbdle ${{ steps.day.outputs.day }}: the top 100 racing at once" "Every day at 4 pm AEST a new Kerbdle track drops. These are the top 100 runs from ${{ steps.day.outputs.day }}, all on track together. Play: https://kerbdle.netlify.app"
