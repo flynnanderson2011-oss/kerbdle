@@ -89,7 +89,7 @@ async function driveOnce(def: TrackDef, h: Handling, skill: number, r: () => num
     sim.step(inp);
     t++;
     put(t);
-    if (t % 600 === 0) await new Promise((res) => setTimeout(res, 0));
+    if (t % 120 === 0) await new Promise((res) => setTimeout(res, 0)); // ~20 ms slices so the menu keeps animating while bots build
   }
   const done = sim.phase === 'finished' && !sim.practice;
   const res = done ? { time: sim.finishTime, splits: [...sim.splits], frames, physics: sim.version, traj: data ? { ticks: t, data: data.subarray(0, (t + 1) * STRIDE), finishTime: sim.finishTime, splits: [...sim.splits] } : undefined } : null;

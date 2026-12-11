@@ -89,7 +89,7 @@ export function replayFromLink(s: string): Replay {
 export const STRIDE = 14;
 export interface Trajectory { ticks: number; data: Float32Array; finishTime: number | null; splits: number[] }
 
-export async function simulateTrajectory(def: TrackDef, h: Handling, frames: InputFrame[], yieldEvery = 600): Promise<Trajectory> {
+export async function simulateTrajectory(def: TrackDef, h: Handling, frames: InputFrame[], yieldEvery = 120): Promise<Trajectory> {
   const sim = await Sim.create(def, h);
   const data = new Float32Array((frames.length + 1) * STRIDE);
   const put = (t: number) => {
